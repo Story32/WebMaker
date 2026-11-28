@@ -3,6 +3,8 @@ import { api, type Category, type ImportJob, type SettingsStatus } from '../api'
 import { Badge, Empty, Spinner, useAction, useLoad } from '../components/ui'
 import { ago } from '../format'
 
+const REGIONS = ['Hovedstaden', 'Sjælland', 'Syddanmark', 'Midtjylland', 'Nordjylland']
+
 export default function Imports() {
   const { run, busy } = useAction()
   const cats = useLoad(() => api.get<Category[]>('/api/categories'), [])
@@ -17,7 +19,7 @@ export default function Imports() {
   }, [jobs.data]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [osm, setOsm] = useState({ area: '', category: '', onlyWithoutWebsite: true })
-  const [cvr, setCvr] = useState({ category: '', industryCodes: '', postalFrom: '', postalTo: '', municipality: '', onlyWithoutWebsite: true, maxResults: '500', fetchFinancials: false })
+  const [cvr, setCvr] = useState({ category: '', industryCodes: '', postalFrom: '', postalTo: '', municipality: '', regions: [] as string[], onlyWithoutWebsite: true, maxResults: '500', fetchFinancials: false })
   const [file, setFile] = useState<File | null>(null)
 
   const start = (body: unknown, msg: string) => run('job', () => api.post('/api/imports', body), msg).then(jobs.reload)
@@ -32,6 +34,9 @@ export default function Imports() {
           <p className="muted" style={{ marginTop: 0 }}>Gratis, ingen login. Stærk på butikker, frisører, restauranter, klinikker og håndværkere med adresse og åbningstider.</p>
           <div className="stack">
             <label className="f"><span>Område (som i OSM)</span><input className="input" value={osm.area} onChange={e => setOsm({ ...osm, area: e.target.value })} placeholder="Odense Kommune" /></label>
+            <div className="row" style={{ gap: 6 }}>
+              {REGIONS.map(r => <button key={r} type="button" className={`btn sm ${osm.area === `Region ${r}` ? 'primary' : ''}`} onClick={() => setOsm({ ...osm, area: `Region ${r}` })}>{r}</button>)}
+            </div>
             <label className="f"><span>Branche</span>
               <select className="select" value={osm.category} onChange={e => setOsm({ ...osm, category: e.target.value })}>
                 <option value="">Alle relevante</option>
@@ -40,7 +45,7 @@ export default function Imports() {
             </label>
             <label className="check"><input type="checkbox" checked={osm.onlyWithoutWebsite} onChange={e => setOsm({ ...osm, onlyWithoutWebsite: e.target.checked })} /> Kun uden hjemmeside i OSM</label>
             <button className="btn primary" disabled={!osm.area.trim() || busy === 'job'} onClick={() => start({ source: 'osm', osm: { area: osm.area.trim(), category: osm.category || null, onlyWithoutWebsite: osm.onlyWithoutWebsite }, checkWebsites: true }, 'Import startet')}>Hent fra OSM</button>
-            <small>Tip: brug kommunenavne som “Aarhus Kommune”, “Frederiksberg Kommune” eller bynavne som “Svendborg”.</small>
+            <small>Tip: brug kommunenavne som “Aarhus Kommune” eller bynavne som “Svendborg”. En hel region virker også, men tager længere tid – vælg gerne en branche.</small>
           </div>
         </div>
 
@@ -59,7 +64,15 @@ export default function Imports() {
               <label className="f" style={{ flex: 1 }}><span>Postnr. fra</span><input className="input" value={cvr.postalFrom} onChange={e => setCvr({ ...cvr, postalFrom: e.target.value })} placeholder="5000" /></label>
               <label className="f" style={{ flex: 1 }}><span>til</span><input className="input" value={cvr.postalTo} onChange={e => setCvr({ ...cvr, postalTo: e.target.value })} placeholder="5299" /></label>
             </div>
-            <label className="f"><span>Kommune (valgfri)</span><input className="input" value={cvr.municipality} onChange={e => setCvr({ ...cvr, municipality: e.target.value })} placeholder="Odense" /></label>
+            <div className="f"><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>Regioner (valgfri)</span>
+              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                {REGIONS.map(r => {
+                  const on = cvr.regions.includes(r)
+                  return <button key={r} type="button" className={`btn sm ${on ? 'primary' : ''}`} onClick={() => setCvr({ ...cvr, regions: on ? cvr.regions.filter(x => x !== r) : [...cvr.regions, r] })}>{r}</button>
+                })}
+              </div>
+            </div>
+            <label className="f"><span>Kommuner (valgfri, komma)</span><input className="input" value={cvr.municipality} onChange={e => setCvr({ ...cvr, municipality: e.target.value })} placeholder="Odense, Svendborg" /></label>
             <label className="f"><span>Maks. antal</span><input className="input" type="number" value={cvr.maxResults} onChange={e => setCvr({ ...cvr, maxResults: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={cvr.onlyWithoutWebsite} onChange={e => setCvr({ ...cvr, onlyWithoutWebsite: e.target.checked })} /> Kun uden hjemmeside i CVR</label>
             <label className="check"><input type="checkbox" checked={cvr.fetchFinancials} onChange={e => setCvr({ ...cvr, fetchFinancials: e.target.checked })} /> Hent også regnskaber (langsommere)</label>
@@ -71,6 +84,7 @@ export default function Imports() {
                 postalCodeFrom: cvr.postalFrom ? Number(cvr.postalFrom) : null,
                 postalCodeTo: cvr.postalTo ? Number(cvr.postalTo) : (cvr.postalFrom ? Number(cvr.postalFrom) : null),
                 municipality: cvr.municipality || null,
+                regions: cvr.regions,
                 onlyWithoutWebsite: cvr.onlyWithoutWebsite,
                 excludeAdProtected: true,
                 maxResults: Number(cvr.maxResults) || 500,

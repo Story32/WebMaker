@@ -17,3 +17,4 @@ backend/WebMaker.Api/wwwroot/
 # Misc
 .DS_Store
 .env
+*.tsbuildinfo

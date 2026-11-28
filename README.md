@@ -8,7 +8,8 @@ Dit eget salgsværktøj til hjemmesider: find danske virksomheder uden hjemmesid
 
 | Område | Funktion |
 |---|---|
-| **Find kunder** | Henter virksomheder fra **CVR** (Erhvervsstyrelsen), **OpenStreetMap** og **CSV** (fx Overture Maps). Sorterer efter lead-score. |
+| **Find kunder** | Henter virksomheder fra **CVR** (Erhvervsstyrelsen), **OpenStreetMap** og **CSV** (fx Overture Maps) – også for en hel region. Sorterer efter lead-score, pris, region, by, postnummer eller branche. |
+| **Filtre** | **Region, by og branche** kan hver især til- (✓ vis kun) og fravælges (✕ skjul) – fx *Syddanmark*, uden *Odense M*, kun *frisør + restaurant*. Hver mulighed viser antal virksomheder. Filtrene ligger i URL'en, så en søgning kan gemmes som bogmærke. |
 | **Hjemmesidetjek** | Tjekker om den kendte hjemmeside virker/er parkeret, prøver domænet fra virksomhedens e-mail og gætter domæner ud fra navnet (`frisorcarl.dk`, `frisoer-carl.dk` …). Status: *ingen*, *kun sociale medier*, *virker ikke*, *muligvis*, *har*. |
 | **Økonomi** | Henter seneste årsrapport (XBRL/iXBRL) fra Erhvervsstyrelsen: omsætning, bruttofortjeneste, resultat, egenkapital, ansatte. |
 | **Prisvurdering** | Foreslår opstartspris og månedspris ud fra branche, ansatte, bruttofortjeneste og hjemmesidestatus – med begrundelse. Lead-score 0-100. |
@@ -122,7 +123,8 @@ Upload filen under **Hent data → CSV**. Overtures engelske kategorier (fx `hai
 
 ## Arbejdsgangen
 
-1. **Hent data** – fx OSM "Odense Kommune", eller CVR branche *Frisør* postnr. 5000-5299. Hjemmesider tjekkes automatisk.
+1. **Hent data** – fx OSM "Odense Kommune", CVR branche *Frisør* i region *Syddanmark*, eller postnr. 5000-5299. Hjemmesider tjekkes automatisk.
+   Region udledes af kommune (præcist) eller postnummer.
 2. **Find kunder** – filtrér "Kun relevante leads" + "Har telefonnummer". Højeste score øverst.
 3. **Ring op** – manuskriptet står på kundekortet. Spørg om du må sende linket.
 4. **Lav siden live** – skriv `lav website til <navn>` (eller klik ✨). Linket kopieres; tryk 💬 for sms.

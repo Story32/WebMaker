@@ -5,6 +5,7 @@ using WebMaker.Api.Services;
 using WebMaker.Api.Services.Categories;
 using WebMaker.Api.Services.Outreach;
 using WebMaker.Api.Services.Pricing;
+using WebMaker.Api.Services.Regions;
 using WebMaker.Api.Services.Sites;
 using WebMaker.Api.Services.Sources;
 
@@ -16,63 +17,41 @@ public static class BusinessEndpoints
     {
         var g = api.MapGroup("/businesses");
 
-        g.MapGet("/", async (AppDbContext db,
-            string? q, string? category, string? websiteStatus, string? pipeline, string? postal, string? city,
-            int? minScore, bool? hasPhone, bool? prospectsOnly, bool? followUpDue, string? sort, int page = 1, int pageSize = 50) =>
+        g.MapGet("/", async (AppDbContext db, [AsParameters] BusinessFilter f) =>
         {
-            var query = db.Businesses.AsQueryable();
-            if (!string.IsNullOrWhiteSpace(q))
-            {
-                var term = q.Trim();
-                var digits = new string(term.Where(char.IsDigit).ToArray());
-                query = query.Where(b => b.Name.Contains(term) || (b.City != null && b.City.Contains(term)) || (b.Cvr != null && digits.Length >= 4 && b.Cvr.Contains(digits)) || (b.Phone != null && digits.Length >= 4 && b.Phone.Replace(" ", "").Contains(digits)));
-            }
-            if (!string.IsNullOrWhiteSpace(category)) query = query.Where(b => b.Category == category);
-            if (!string.IsNullOrWhiteSpace(websiteStatus))
-            {
-                var statuses = websiteStatus.Split(',').Select(s => Enum.TryParse<WebsiteStatus>(s, true, out var v) ? v : (WebsiteStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
-                if (statuses.Count > 0) query = query.Where(b => statuses.Contains(b.WebsiteStatus));
-            }
-            if (!string.IsNullOrWhiteSpace(pipeline))
-            {
-                var statuses = pipeline.Split(',').Select(s => Enum.TryParse<PipelineStatus>(s, true, out var v) ? v : (PipelineStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
-                if (statuses.Count > 0) query = query.Where(b => statuses.Contains(b.PipelineStatus));
-            }
-            if (!string.IsNullOrWhiteSpace(postal))
-            {
-                var parts = postal.Split('-', StringSplitOptions.TrimEntries);
-                if (parts.Length == 2) query = query.Where(b => b.PostalCode != null && string.Compare(b.PostalCode, parts[0]) >= 0 && string.Compare(b.PostalCode, parts[1]) <= 0);
-                else query = query.Where(b => b.PostalCode == postal.Trim());
-            }
-            if (!string.IsNullOrWhiteSpace(city)) query = query.Where(b => b.City != null && b.City.Contains(city.Trim()));
-            if (minScore.HasValue) query = query.Where(b => b.LeadScore >= minScore.Value);
-            if (hasPhone == true) query = query.Where(b => b.Phone != null && b.Phone != "");
-            if (prospectsOnly == true)
-                query = query.Where(b => !b.AdProtected && b.IsActive
-                    && (b.WebsiteStatus == WebsiteStatus.None || b.WebsiteStatus == WebsiteStatus.SocialOnly || b.WebsiteStatus == WebsiteStatus.BrokenWebsite || b.WebsiteStatus == WebsiteStatus.Unknown)
-                    && b.PipelineStatus != PipelineStatus.DoNotContact && b.PipelineStatus != PipelineStatus.Won && b.PipelineStatus != PipelineStatus.Lost);
-            if (followUpDue == true)
-            {
-                var end = DateTime.UtcNow.Date.AddDays(1);
-                query = query.Where(b => b.NextFollowUp != null && b.NextFollowUp < end);
-            }
-
-            query = sort switch
-            {
-                "name" => query.OrderBy(b => b.Name),
-                "newest" => query.OrderByDescending(b => b.CreatedAt),
-                "followup" => query.OrderBy(b => b.NextFollowUp == null).ThenBy(b => b.NextFollowUp),
-                "price" => query.OrderByDescending(b => b.SuggestedSetupPrice),
-                "contacted" => query.OrderByDescending(b => b.LastContactedAt),
-                _ => query.OrderByDescending(b => b.LeadScore).ThenBy(b => b.Name)
-            };
-
-            pageSize = Math.Clamp(pageSize, 1, 200);
-            page = Math.Max(1, page);
+            var query = f.Sorted(f.Apply(db.Businesses.AsQueryable()));
+            var pageSize = Math.Clamp(f.PageSize, 1, 200);
+            var page = Math.Max(1, f.Page);
             var total = await query.CountAsync();
             var rows = await query.Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(b => new { B = b, HasSite = b.Sites.Any() }).ToListAsync();
             return Results.Ok(new PagedResult<BusinessListItem>(rows.Select(r => BusinessListItem.From(r.B, r.HasSite)).ToList(), total, page, pageSize));
+        });
+
+        // Antal pr. region, by og branche – givet de øvrige filtre. Bruges til til-/fravalgs-filtrene.
+        g.MapGet("/facets", async (AppDbContext db, [AsParameters] BusinessFilter f) =>
+        {
+            var regionCounts = await f.Apply(db.Businesses.AsQueryable(), skip: "region")
+                .GroupBy(b => b.Region).Select(x => new { Key = x.Key, Count = x.Count() }).ToListAsync();
+            var cityCounts = await f.Apply(db.Businesses.AsQueryable(), skip: "city")
+                .Where(b => b.City != null)
+                .GroupBy(b => new { b.City, b.Region }).Select(x => new { x.Key.City, x.Key.Region, Count = x.Count() }).ToListAsync();
+            var categoryCounts = await f.Apply(db.Businesses.AsQueryable(), skip: "category")
+                .GroupBy(b => b.Category).Select(x => new { Key = x.Key, Count = x.Count() }).ToListAsync();
+
+            var regions = RegionCatalog.All.Select(r => new FacetItem(r.Key, r.Name, regionCounts.Where(c => c.Key == r.Key).Sum(c => c.Count), null)).ToList();
+            var unknown = regionCounts.Where(c => c.Key == null).Sum(c => c.Count);
+            if (unknown > 0) regions.Add(new FacetItem("Ukendt", "Ukendt region", unknown, null));
+
+            var cities = cityCounts.GroupBy(c => c.City!)
+                .Select(x => new FacetItem(x.Key, x.Key, x.Sum(c => c.Count), x.OrderByDescending(c => c.Count).First().Region))
+                .OrderByDescending(c => c.Count).ThenBy(c => c.Label).ToList();
+
+            var categories = CategoryCatalog.All.Concat(new[] { CategoryCatalog.Generic })
+                .Select(c => new FacetItem(c.Key, $"{c.Icon} {c.Label}", categoryCounts.Where(x => x.Key == c.Key).Sum(x => x.Count), null))
+                .OrderByDescending(c => c.Count).ToList();
+
+            return Results.Ok(new { regions, cities, categories });
         });
 
         g.MapGet("/{id:int}", async (int id, AppDbContext db, PriceEstimator pricing, SiteService sites, IOptions<WebMakerOptions> opt) =>
@@ -234,7 +213,7 @@ public static class BusinessEndpoints
     public static object MapBusiness(Business b) => new
     {
         b.Id, b.Name, b.Cvr, b.PNumber, b.CompanyForm, b.StartDate, b.IsActive, b.IndustryCode, b.IndustryText, b.Category,
-        b.Street, b.PostalCode, b.City, b.Municipality, b.Latitude, b.Longitude, b.Phone, b.Email, b.Website, b.FacebookUrl,
+        b.Street, b.PostalCode, b.City, b.Municipality, b.Region, b.Latitude, b.Longitude, b.Phone, b.Email, b.Website, b.FacebookUrl,
         b.InstagramUrl, b.OpeningHours, b.AdProtected, b.WebsiteStatus, b.WebsiteCheckNote, b.WebsiteCheckedAt, b.Employees,
         b.EmployeesInterval, b.GrossProfit, b.Revenue, b.NetProfit, b.Equity, b.FinancialYear, b.FinancialsCheckedAt, b.LeadScore,
         b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.PipelineStatus, b.NextFollowUp, b.LastContactedAt, b.ContactPerson,

@@ -3,16 +3,18 @@ using WebMaker.Api.Services.Sites;
 
 namespace WebMaker.Api.Endpoints;
 
+public record FacetItem(string Value, string Label, int Count, string? Region);
+
 public record PagedResult<T>(List<T> Items, int Total, int Page, int PageSize);
 
 public record BusinessListItem(
-    int Id, string Name, string Category, string? IndustryText, string? City, string? PostalCode, string? Phone,
+    int Id, string Name, string Category, string? IndustryText, string? City, string? PostalCode, string? Region, string? Phone,
     WebsiteStatus WebsiteStatus, PipelineStatus PipelineStatus, int LeadScore, decimal? SuggestedSetupPrice,
     decimal? SuggestedMonthlyPrice, int? Employees, decimal? GrossProfit, bool AdProtected, DateTime? NextFollowUp,
     DateTime? LastContactedAt, bool HasSite, string? Cvr)
 {
     public static BusinessListItem From(Business b, bool hasSite) => new(
-        b.Id, b.Name, b.Category, b.IndustryText, b.City, b.PostalCode, b.Phone, b.WebsiteStatus, b.PipelineStatus, b.LeadScore,
+        b.Id, b.Name, b.Category, b.IndustryText, b.City, b.PostalCode, b.Region, b.Phone, b.WebsiteStatus, b.PipelineStatus, b.LeadScore,
         b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.Employees, b.GrossProfit, b.AdProtected, b.NextFollowUp, b.LastContactedAt, hasSite, b.Cvr);
 }
 

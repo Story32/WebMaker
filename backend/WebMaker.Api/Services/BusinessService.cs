@@ -29,6 +29,7 @@ public class BusinessService
 
     public void Recompute(Business b)
     {
+        b.Region = Regions.RegionCatalog.Resolve(b.Municipality, b.PostalCode) ?? b.Region;
         var est = _pricing.Estimate(b);
         b.LeadScore = est.LeadScore;
         b.SuggestedSetupPrice = est.SetupRecommended;

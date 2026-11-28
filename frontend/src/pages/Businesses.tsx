@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { api, qs, type BusinessListItem, type Category, type Paged } from '../api'
+import { api, qs, type BusinessListItem, type Category, type Facets, type Paged } from '../api'
+import { FilterChips, MultiFilter } from '../components/MultiFilter'
 import { Badge, Empty, Spinner, useAction, useLoad } from '../components/ui'
 import { kr, mio, pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteLabels, websiteTone } from '../format'
 import type { WebsiteStatus } from '../api'
@@ -19,7 +20,6 @@ export default function Businesses() {
 
   const f = {
     q: params.get('q') ?? '',
-    category: params.get('category') ?? '',
     websiteStatus: params.get('websiteStatus') ?? '',
     pipeline: params.get('pipeline') ?? '',
     postal: params.get('postal') ?? '',
@@ -30,6 +30,16 @@ export default function Businesses() {
     sort: params.get('sort') ?? 'score',
     page: Number(params.get('page') ?? 1),
   }
+  const list_ = (k: string) => (params.get(k) ?? '').split(',').map(x => x.trim()).filter(Boolean)
+  // "category" (ét valg) fra gamle links tælles med som tilvalg
+  const sel = {
+    regions: list_('regions'), excludeRegions: list_('excludeRegions'),
+    cities: list_('cities'), excludeCities: list_('excludeCities'),
+    categories: [...new Set([...list_('categories'), ...list_('category')])], excludeCategories: list_('excludeCategories'),
+  }
+  const setLists = (incKey: string, excKey: string) => (inc: string[], exc: string[]) =>
+    set({ [incKey]: inc.join(','), [excKey]: exc.join(','), ...(incKey === 'categories' ? { category: '' } : {}) })
+  const clearAll = () => set({ regions: '', excludeRegions: '', cities: '', excludeCities: '', categories: '', excludeCategories: '', category: '' })
   const set = (patch: Record<string, string | boolean | number>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(patch)) {
@@ -40,7 +50,12 @@ export default function Businesses() {
   }
 
   const cats = useLoad(() => api.get<Category[]>('/api/categories'), [])
-  const list = useLoad(() => api.get<Paged<BusinessListItem>>('/api/businesses' + qs({ ...f, pageSize: 50 })), [params.toString()])
+  const filterQs = qs({ ...f, ...Object.fromEntries(Object.entries(sel).map(([k, v]) => [k, v.join(',')])), pageSize: 50 })
+  const list = useLoad(() => api.get<Paged<BusinessListItem>>('/api/businesses' + filterQs), [filterQs])
+  const facetParams = new URLSearchParams(filterQs.slice(1)); facetParams.delete('page'); facetParams.delete('sort')
+  const facetQs = facetParams.toString()
+  const facets = useLoad(() => api.get<Facets>('/api/businesses/facets?' + facetQs), [facetQs])
+  const catLabels = Object.fromEntries((facets.data?.categories ?? []).map(c => [c.value, c.label]))
 
   async function quickSite(e: React.MouseEvent, b: BusinessListItem) {
     e.stopPropagation()
@@ -67,14 +82,27 @@ export default function Businesses() {
       {showNew && <NewBusiness onCreated={id => nav(`/businesses/${id}`)} categories={cats.data ?? []} />}
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="filters">
+        <div className="filters f2">
           <label className="f"><span>Søg</span><input className="input" placeholder="Navn, by, CVR eller telefon" defaultValue={f.q} onKeyDown={e => { if (e.key === 'Enter') set({ q: (e.target as HTMLInputElement).value }) }} onBlur={e => e.target.value !== f.q && set({ q: e.target.value })} /></label>
-          <label className="f"><span>Branche</span>
-            <select className="select" value={f.category} onChange={e => set({ category: e.target.value })}>
-              <option value="">Alle</option>
-              {cats.data?.map(c => <option key={c.key} value={c.key}>{c.icon} {c.label}</option>)}
+          <MultiFilter label="Region" options={facets.data?.regions ?? []} include={sel.regions} exclude={sel.excludeRegions} onChange={setLists('regions', 'excludeRegions')} />
+          <MultiFilter label="By" searchable showRegion options={facets.data?.cities ?? []} include={sel.cities} exclude={sel.excludeCities} onChange={setLists('cities', 'excludeCities')} />
+          <MultiFilter label="Branche" searchable options={facets.data?.categories ?? []} include={sel.categories} exclude={sel.excludeCategories} onChange={setLists('categories', 'excludeCategories')} />
+          <label className="f"><span>Sortér</span>
+            <select className="select" value={f.sort} onChange={e => set({ sort: e.target.value })}>
+              <option value="score">Bedste leads</option>
+              <option value="price">Højeste pris</option>
+              <option value="region">Region → by</option>
+              <option value="city">By (A–Å)</option>
+              <option value="postal">Postnummer</option>
+              <option value="category">Branche</option>
+              <option value="followup">Opfølgning</option>
+              <option value="contacted">Senest kontaktet</option>
+              <option value="newest">Nyeste</option>
+              <option value="name">Navn</option>
             </select>
           </label>
+        </div>
+        <div className="filters f3">
           <label className="f"><span>Hjemmeside</span>
             <select className="select" value={f.websiteStatus} onChange={e => set({ websiteStatus: e.target.value })}>
               {websiteFilters.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
@@ -87,23 +115,18 @@ export default function Businesses() {
             </select>
           </label>
           <label className="f"><span>Postnr.</span><input className="input" placeholder="5000 eller 5000-5299" defaultValue={f.postal} onBlur={e => e.target.value !== f.postal && set({ postal: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') set({ postal: (e.target as HTMLInputElement).value }) }} /></label>
-          <label className="f"><span>Sortér</span>
-            <select className="select" value={f.sort} onChange={e => set({ sort: e.target.value })}>
-              <option value="score">Bedste leads</option>
-              <option value="price">Højeste pris</option>
-              <option value="followup">Opfølgning</option>
-              <option value="contacted">Senest kontaktet</option>
-              <option value="newest">Nyeste</option>
-              <option value="name">Navn</option>
-            </select>
-          </label>
+          <label className="f"><span>Min. score</span><input className="input" type="number" min={0} max={100} defaultValue={f.minScore} onBlur={e => e.target.value !== f.minScore && set({ minScore: e.target.value })} /></label>
         </div>
         <div className="row" style={{ marginTop: 12, gap: 18 }}>
           <label className="check"><input type="checkbox" checked={f.prospectsOnly} onChange={e => set({ prospectsOnly: e.target.checked })} /> Kun relevante leads (ikke kontaktet, ikke reklamebeskyttet)</label>
           <label className="check"><input type="checkbox" checked={f.hasPhone} onChange={e => set({ hasPhone: e.target.checked })} /> Har telefonnummer</label>
           <label className="check"><input type="checkbox" checked={f.followUpDue} onChange={e => set({ followUpDue: e.target.checked })} /> Opfølgning i dag</label>
-          <label className="check">Min. score <input className="input" style={{ width: 70, height: 30 }} type="number" min={0} max={100} defaultValue={f.minScore} onBlur={e => e.target.value !== f.minScore && set({ minScore: e.target.value })} /></label>
         </div>
+        <FilterChips onClearAll={clearAll} groups={[
+          { label: 'Region', include: sel.regions, exclude: sel.excludeRegions, onChange: setLists('regions', 'excludeRegions') },
+          { label: 'By', include: sel.cities, exclude: sel.excludeCities, onChange: setLists('cities', 'excludeCities') },
+          { label: 'Branche', include: sel.categories, exclude: sel.excludeCategories, labels: catLabels, onChange: setLists('categories', 'excludeCategories') },
+        ]} />
       </div>
 
       {list.loading && !data ? <Spinner /> : !data || data.items.length === 0 ? (
@@ -119,7 +142,7 @@ export default function Businesses() {
                     <td><span className={`score ${scoreTone(b.leadScore)}`}>{b.leadScore}</span></td>
                     <td>
                       <div className="name">{b.name} {b.adProtected && <Badge tone="red">Reklamebeskyttet</Badge>}</div>
-                      <small>{b.industryText ?? b.category} · {[b.postalCode, b.city].filter(Boolean).join(' ')}</small>
+                      <small>{b.industryText ?? b.category} · {[b.postalCode, b.city].filter(Boolean).join(' ')}{b.region && ` · ${b.region}`}</small>
                     </td>
                     <td><Badge tone={websiteTone[b.websiteStatus]}>{websiteLabels[b.websiteStatus]}</Badge></td>
                     <td>{b.phone ? <a href={telHref(b.phone)} onClick={e => e.stopPropagation()}>{b.phone}</a> : <small>–</small>}</td>

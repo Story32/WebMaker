@@ -5,17 +5,19 @@ export type DealStatus = 'Offered' | 'Accepted' | 'Active' | 'Cancelled'
 export type ActivityType = 'Note' | 'Call' | 'Sms' | 'Email' | 'StatusChange' | 'SiteGenerated' | 'SiteViewed' | 'DealChange' | 'Enrichment'
 
 export interface BusinessListItem {
-  id: number; name: string; category: string; industryText?: string; city?: string; postalCode?: string; phone?: string
+  id: number; name: string; category: string; industryText?: string; city?: string; postalCode?: string; region?: string; phone?: string
   websiteStatus: WebsiteStatus; pipelineStatus: PipelineStatus; leadScore: number; suggestedSetupPrice?: number
   suggestedMonthlyPrice?: number; employees?: number; grossProfit?: number; adProtected: boolean; nextFollowUp?: string
   lastContactedAt?: string; hasSite: boolean; cvr?: string
 }
+export interface FacetItem { value: string; label: string; count: number; region?: string | null }
+export interface Facets { regions: FacetItem[]; cities: FacetItem[]; categories: FacetItem[] }
 export interface Paged<T> { items: T[]; total: number; page: number; pageSize: number }
 
 export interface Business {
   id: number; name: string; cvr?: string; pNumber?: string; companyForm?: string; startDate?: string; isActive: boolean
   industryCode?: string; industryText?: string; category: string; street?: string; postalCode?: string; city?: string
-  municipality?: string; latitude?: number; longitude?: number; phone?: string; email?: string; website?: string
+  municipality?: string; region?: string; latitude?: number; longitude?: number; phone?: string; email?: string; website?: string
   facebookUrl?: string; instagramUrl?: string; openingHours?: string; adProtected: boolean; websiteStatus: WebsiteStatus
   websiteCheckNote?: string; websiteCheckedAt?: string; employees?: number; employeesInterval?: string; grossProfit?: number
   revenue?: number; netProfit?: number; equity?: number; financialYear?: number; financialsCheckedAt?: string; leadScore: number
