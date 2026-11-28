@@ -1,0 +1,19 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+*.db
+*.db-shm
+*.db-wal
+appsettings.Local.json
+
+# Frontend
+node_modules/
+frontend/dist/
+# Bygget frontend (npm run build lægger den her)
+backend/WebMaker.Api/wwwroot/
+
+# Misc
+.DS_Store
+.env

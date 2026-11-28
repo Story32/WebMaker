@@ -1,0 +1,32 @@
+# Lokal SQL Server:            docker compose up -d sql
+# Hele systemet i containere:  docker compose up -d --build
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "WebMaker_Dev_2026!"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqldata:/var/opt/mssql
+
+  app:
+    build: .
+    depends_on: [sql]
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Server=sql,1433;Database=WebMaker;User Id=sa;Password=WebMaker_Dev_2026!;TrustServerCertificate=True;MultipleActiveResultSets=True"
+      WebMaker__PublicBaseUrl: "http://localhost:8080"
+      WebMaker__AdminPassword: "${WEBMAKER_ADMIN_PASSWORD:-skift-mig}"
+      WebMaker__Seller__Name: "${WEBMAKER_SELLER_NAME:-Dit navn}"
+      WebMaker__Seller__Phone: "${WEBMAKER_SELLER_PHONE:-}"
+      WebMaker__Cvr__Username: "${CVR_USERNAME:-}"
+      WebMaker__Cvr__Password: "${CVR_PASSWORD:-}"
+      WebMaker__Ai__AnthropicApiKey: "${ANTHROPIC_API_KEY:-}"
+    restart: unless-stopped
+
+volumes:
+  sqldata:

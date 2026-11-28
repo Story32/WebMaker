@@ -1,0 +1,157 @@
+# WebMaker
+
+Dit eget salgsværktøj til hjemmesider: find danske virksomheder uden hjemmeside, vurdér hvad de kan betale, ring dem op – og lav en færdig, fungerende hjemmeside til dem **mens du har dem i telefonen**.
+
+> Skriv `lav website til frisør carl` i feltet øverst → siden bygges på et sekund, linket kopieres, og du kan sende det på sms med det samme.
+
+## Hvad systemet kan
+
+| Område | Funktion |
+|---|---|
+| **Find kunder** | Henter virksomheder fra **CVR** (Erhvervsstyrelsen), **OpenStreetMap** og **CSV** (fx Overture Maps). Sorterer efter lead-score. |
+| **Hjemmesidetjek** | Tjekker om den kendte hjemmeside virker/er parkeret, prøver domænet fra virksomhedens e-mail og gætter domæner ud fra navnet (`frisorcarl.dk`, `frisoer-carl.dk` …). Status: *ingen*, *kun sociale medier*, *virker ikke*, *muligvis*, *har*. |
+| **Økonomi** | Henter seneste årsrapport (XBRL/iXBRL) fra Erhvervsstyrelsen: omsætning, bruttofortjeneste, resultat, egenkapital, ansatte. |
+| **Prisvurdering** | Foreslår opstartspris og månedspris ud fra branche, ansatte, bruttofortjeneste og hjemmesidestatus – med begrundelse. Lead-score 0-100. |
+| **Site-generator** | 19 branche-skabeloner (frisør, restaurant, elektriker, VVS, tømrer, klinik …) med tekster, ydelser, åbningstider, kort, kontaktformular og mobil “Ring”-knap. Valgfrit AI-tekster via Anthropic. |
+| **Offentlige sider** | `/s/{slug}` – virker fra dag ét. Udkast får banner + `noindex`. Kundens eget domæne kan kobles på. Du kan se, når ejeren åbner linket. |
+| **CRM** | Log opkald med ét klik (Intet svar / Ring tilbage / Interesseret / Tilbud / Solgt / Nej tak / Ring ikke), opfølgning, pipeline, telefonmanuskript og sms/e-mail-skabeloner med link. |
+| **Aftaler** | Tilbud → aktiv kunde (gør siden online automatisk), MRR og omsætning. |
+| **Overholdelse** | Reklamebeskyttede virksomheder springes over/markeres “Ring ikke”. E-mail kræver afkrydset samtykke. |
+
+## Teknologi
+
+- **Backend:** C# / ASP.NET Core 8 (minimal API), EF Core 8, **SQL Server** (SQLite understøttes til hurtig test)
+- **Frontend:** React 19 + TypeScript + Vite
+- Én server i produktion: frontend bygges ind i `backend/WebMaker.Api/wwwroot`
+
+```
+backend/
+  WebMaker.Api/
+    Data/            Entiteter + AppDbContext
+    Endpoints/       API (businesses, sites, deals, imports, command, auth) + offentlige sider
+    Services/
+      Sources/       CvrClient, CvrApiDkClient, OverpassClient (OSM), CsvImporter
+      Financials/    FinancialsClient + XbrlParser
+      WebsiteCheck/  WebsiteChecker
+      Pricing/       PriceEstimator
+      Sites/         SiteBuilder, SiteRenderer, AiCopywriter, SiteService
+      Commands/      "lav website til …"
+      Import/        Baggrundsjobs
+      Outreach/      Manuskript, sms, e-mail
+  WebMaker.Tests/    xUnit-tests
+frontend/            React-admin
+```
+
+## Kom i gang (lokalt)
+
+**Krav:** .NET 8 SDK, Node 20+, SQL Server (lokal, SSMS/LocalDB eller Docker).
+
+### 1. Database
+
+Med Docker:
+```bash
+docker compose up -d sql
+```
+Eller brug din egen SQL Server og ret `ConnectionStrings:DefaultConnection` i `backend/WebMaker.Api/appsettings.json`.
+
+Vil du bare prøve uden SQL Server, så sæt `"Database": { "Provider": "Sqlite" }`.
+
+### 2. Migrationer (anbefalet før første kørsel)
+
+```bash
+dotnet tool install --global dotnet-ef
+cd backend/WebMaker.Api
+dotnet ef migrations add Initial
+```
+Ved opstart køres migrationerne automatisk. (Uden migrationer opretter appen tabellerne selv med `EnsureCreated` – fint til test, men så kan du ikke senere migrere den samme database.)
+
+### 3. Indstillinger
+
+Hemmeligheder holdes ude af git med user-secrets:
+```bash
+cd backend/WebMaker.Api
+dotnet user-secrets set "WebMaker:AdminPassword" "et-godt-kodeord"
+dotnet user-secrets set "WebMaker:Seller:Name" "Mahmoud"
+dotnet user-secrets set "WebMaker:Seller:Phone" "12 34 56 78"
+dotnet user-secrets set "WebMaker:Cvr:Username" "..."        # valgfri
+dotnet user-secrets set "WebMaker:Cvr:Password" "..."        # valgfri
+dotnet user-secrets set "WebMaker:Ai:AnthropicApiKey" "..."  # valgfri
+```
+I Development er adgangskoden `skift-mig`, hvis du ikke sætter en.
+
+### 4. Start
+
+```bash
+# Terminal 1 – API på http://localhost:5012
+cd backend/WebMaker.Api && dotnet run
+
+# Terminal 2 – frontend på http://localhost:5173
+cd frontend && npm install && npm run dev
+```
+Åbn http://localhost:5173 og log ind.
+
+### Tests
+```bash
+cd backend && dotnet test
+```
+
+## Datakilder
+
+| Kilde | Kræver | Bedst til |
+|---|---|---|
+| **OpenStreetMap** (Overpass) | Intet | Butikker, frisører, restauranter, klinikker – ofte med adresse, telefon og åbningstider. Område angives som i OSM, fx `Odense Kommune`. |
+| **CVR System-til-system** | Gratis brugernavn/adgangskode fra Erhvervsstyrelsen ([ansøg her](https://datacvr.virk.dk/artikel/system-til-system-adgang-til-cvr-data)) | Alle registrerede virksomheder pr. branchekode og postnummer, inkl. telefon, ansatte, startdato og reklamebeskyttelse. Filtrerer dem uden registreret hjemmeside. |
+| **cvrapi.dk** | Intet (begrænset antal opslag/dag) | Enkeltopslag – bruges af "Berig fra CVR" og når kommandoen ikke finder virksomheden i databasen. |
+| **Regnskaber** | Intet (offentligt) | Bruttofortjeneste mv. for ApS/A/S. Enkeltmandsvirksomheder har ingen offentlige regnskaber. |
+| **CSV** | – | Egne lister, Excel eller Overture Maps. |
+
+### Overture Maps → CSV (valgfrit)
+Med [DuckDB](https://duckdb.org) kan du trække alle danske steder uden hjemmeside ud (find seneste release på docs.overturemaps.org):
+```sql
+INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';
+COPY (
+  SELECT names.primary AS name, categories.primary AS category, phones[1] AS phone,
+         socials[1] AS facebook, addresses[1].freeform AS street, addresses[1].postcode AS postnr,
+         addresses[1].locality AS city, ST_Y(geometry) AS lat, ST_X(geometry) AS lon
+  FROM read_parquet('s3://overturemaps-us-west-2/release/<RELEASE>/theme=places/type=place/*', hive_partitioning=1)
+  WHERE bbox.xmin BETWEEN 8.0 AND 15.3 AND bbox.ymin BETWEEN 54.5 AND 57.8
+    AND addresses[1].country = 'DK' AND (websites IS NULL OR len(websites) = 0)
+) TO 'overture_dk.csv' (HEADER, DELIMITER ';');
+```
+Upload filen under **Hent data → CSV**. Overtures engelske kategorier (fx `hair_salon`) oversættes automatisk.
+
+## Arbejdsgangen
+
+1. **Hent data** – fx OSM "Odense Kommune", eller CVR branche *Frisør* postnr. 5000-5299. Hjemmesider tjekkes automatisk.
+2. **Find kunder** – filtrér "Kun relevante leads" + "Har telefonnummer". Højeste score øverst.
+3. **Ring op** – manuskriptet står på kundekortet. Spørg om du må sende linket.
+4. **Lav siden live** – skriv `lav website til <navn>` (eller klik ✨). Linket kopieres; tryk 💬 for sms.
+5. **Log udfaldet** med ét klik. Opfølgninger dukker op på Overblik – sammen med hvem der har åbnet deres link i dag.
+6. **Solgt** → "Solgt!" på kundekortet. Siden går online, og MRR opdateres.
+7. **Eget domæne** – kunden køber domænet i eget navn; peg DNS på din server og skriv domænet ind under siden.
+
+### Kommandoer
+```
+lav website til frisør carl
+lav en hjemmeside til pizzeria roma i odense
+lav ny website til tømrer hansen med ai     (ny version + AI-tekster)
+frisør carl                                  (kort form)
+```
+Findes flere mulige, vises en liste. Findes ingen, slås navnet op i CVR og oprettes.
+
+## Regler du skal kende
+
+- **Markedsføringsloven § 10:** uopfordrede e-mails og sms'er med markedsføring kræver forudgående samtykke – **også til virksomheder**. Telefonopkald til virksomheder er som udgangspunkt tilladt. Derfor: ring først, send link når ejeren siger ja. E-mailknappen er spærret, indtil "Samtykke til e-mail" er sat.
+- **Reklamebeskyttelse i CVR** respekteres automatisk.
+- **Domæner** bør registreres i kundens eget navn.
+- Skabelonernes **priser på ydelser er eksempler** – ret dem sammen med kunden.
+
+Dette er ikke juridisk rådgivning – tjek selv reglerne, før du går i gang.
+
+## Produktion
+
+```bash
+WEBMAKER_ADMIN_PASSWORD=... WEBMAKER_SELLER_NAME="Mahmoud" docker compose up -d --build
+```
+Eller byg manuelt: `cd frontend && npm run build` (lægger appen i `wwwroot`), derefter `dotnet publish`.
+Sæt `WebMaker:PublicBaseUrl` til din offentlige adresse (fx `https://webmaker.dk`) – den bruges i alle links til kunder. Kør bag HTTPS (fx Caddy/Nginx/Azure App Service). Til kunders egne domæner skal din reverse proxy tage imod alle værtsnavne og videresende `Host`-headeren.
