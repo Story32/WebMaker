@@ -59,6 +59,7 @@ export default function Businesses() {
           <p>{data ? `${data.total.toLocaleString('da-DK')} virksomheder` : ' '} · sorteret efter hvor gode leads de er</p>
         </div>
         <div className="row">
+          <button className="btn" onClick={() => { const p = new URLSearchParams(params); p.delete('page'); p.delete('sort'); nav(`/map${p.toString() ? '?' + p.toString() : ''}`) }}>🗺️ Vis på kort</button>
           <button className="btn" disabled={!!busy} onClick={() => run('check', () => api.post('/api/imports', { source: 'check', limit: 500 }), 'Hjemmesidetjek startet i baggrunden')}>🔍 Tjek ukendte hjemmesider</button>
           <button className="btn primary" onClick={() => setShowNew(s => !s)}>+ Tilføj virksomhed</button>
         </div>

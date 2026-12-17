@@ -9,6 +9,16 @@ public class WebMakerOptions
     public CvrOptions Cvr { get; set; } = new();
     public AiOptions Ai { get; set; } = new();
     public PricingOptions Pricing { get; set; } = new();
+    public GeocodingOptions Geocoding { get; set; } = new();
+}
+
+public class GeocodingOptions
+{
+    /// <summary>Nominatim-server. Den offentlige er gratis, men højst 1 opslag/sek. Kan skiftes til en egen eller betalt server.</summary>
+    public string NominatimUrl { get; set; } = "https://nominatim.openstreetmap.org";
+    public string UserAgent { get; set; } = "WebMaker/1.0 (salgsvaerktoej)";
+    /// <summary>Valgfri kontakt-e-mail, som Nominatim beder om ved større mængder opslag.</summary>
+    public string Email { get; set; } = "";
 }
 
 public class SellerOptions

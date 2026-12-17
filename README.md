@@ -14,6 +14,7 @@ Dit eget salgsværktøj til hjemmesider: find danske virksomheder uden hjemmesid
 | **Prisvurdering** | Foreslår opstartspris og månedspris ud fra branche, ansatte, bruttofortjeneste og hjemmesidestatus – med begrundelse. Lead-score 0-100. |
 | **Site-generator** | 19 branche-skabeloner (frisør, restaurant, elektriker, VVS, tømrer, klinik …) med tekster, ydelser, åbningstider, kort, kontaktformular og mobil “Ring”-knap. Valgfrit AI-tekster via Anthropic. |
 | **Offentlige sider** | `/s/{slug}` – virker fra dag ét. Udkast får banner + `noindex`. Kundens eget domæne kan kobles på. Du kan se, når ejeren åbner linket. |
+| **Kort** | Alle virksomheder på et kort (OpenStreetMap) med navne, farvet efter hjemmesidestatus, med samme filtre som listen. Klik for kundekort eller ✨ Lav side. CVR- og CSV-adresser uden koordinater får en placering via Nominatim (gratis, 1 opslag/sek. i baggrunden). |
 | **CRM** | Log opkald med ét klik (Intet svar / Ring tilbage / Interesseret / Tilbud / Solgt / Nej tak / Ring ikke), opfølgning, pipeline, telefonmanuskript og sms/e-mail-skabeloner med link. |
 | **Aftaler** | Tilbud → aktiv kunde (gør siden online automatisk), MRR og omsætning. |
 | **Overholdelse** | Reklamebeskyttede virksomheder springes over/markeres “Ring ikke”. E-mail kræver afkrydset samtykke. |
@@ -56,14 +57,19 @@ Eller brug din egen SQL Server og ret `ConnectionStrings:DefaultConnection` i `b
 
 Vil du bare prøve uden SQL Server, så sæt `"Database": { "Provider": "Sqlite" }`.
 
-### 2. Migrationer (anbefalet før første kørsel)
+### 2. Migrationer
 
+Databaseskemaet styres med EF Core-migrationer i `backend/WebMaker.Api/Migrations`. De køres automatisk ved opstart – du skal ikke gøre noget for at komme i gang.
+
+Databaser fra før migrationerne (oprettet med `EnsureCreated`) opdages automatisk: `Initial` markeres som kørt, og kun de nyere migrationer køres. Data bevares.
+
+Når du ændrer modellen (`Data/Entities.cs`/`AppDbContext.cs`), laver du en ny migration:
 ```bash
-dotnet tool install --global dotnet-ef
+dotnet tool restore                      # installerer dotnet-ef 8.0.11 fra dotnet-tools.json (én gang)
 cd backend/WebMaker.Api
-dotnet ef migrations add Initial
+dotnet ef migrations add NavnPaaAendringen
 ```
-Ved opstart køres migrationerne automatisk. (Uden migrationer opretter appen tabellerne selv med `EnsureCreated` – fint til test, men så kan du ikke senere migrere den samme database.)
+SQLite (kun til hurtig test) bruger ikke migrationerne, men opretter tabellerne direkte. Slet test-databasefilen, når modellen ændres.
 
 ### 3. Indstillinger
 

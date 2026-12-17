@@ -12,6 +12,15 @@ export interface BusinessListItem {
 }
 export interface Paged<T> { items: T[]; total: number; page: number; pageSize: number }
 
+export interface MapPoint {
+  id: number; name: string; lat: number; lon: number; category: string; websiteStatus: WebsiteStatus; pipelineStatus: PipelineStatus
+  leadScore: number; phone?: string; street?: string; postalCode?: string; city?: string; adProtected: boolean; hasSite: boolean
+  /** "Kilde" | "Adresse" | "Vej" | "Postnummer" */
+  precision?: string
+}
+/** pending = har adresse men er ikke slået op endnu; unplaceable = mangler adresse eller kunne ikke findes. */
+export interface MapResult { points: MapPoint[]; total: number; located: number; pending: number; unplaceable: number; truncated: boolean }
+
 export interface Business {
   id: number; name: string; cvr?: string; pNumber?: string; companyForm?: string; startDate?: string; isActive: boolean
   industryCode?: string; industryText?: string; category: string; street?: string; postalCode?: string; city?: string
@@ -21,6 +30,7 @@ export interface Business {
   revenue?: number; netProfit?: number; equity?: number; financialYear?: number; financialsCheckedAt?: string; leadScore: number
   suggestedSetupPrice?: number; suggestedMonthlyPrice?: number; pipelineStatus: PipelineStatus; nextFollowUp?: string
   lastContactedAt?: string; contactPerson?: string; consentToEmail: boolean; source: string; createdAt: string; updatedAt: string
+  geocodeNote?: string
 }
 export interface PriceEstimate {
   setupLow: number; setupRecommended: number; setupHigh: number; monthly: number; leadScore: number; sizeLabel: string

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using WebMaker.Api.Data;
 using WebMaker.Api.Services;
 using WebMaker.Api.Services.Categories;
+using WebMaker.Api.Services.Geocoding;
 using WebMaker.Api.Services.Outreach;
 using WebMaker.Api.Services.Pricing;
 using WebMaker.Api.Services.Sites;
@@ -16,48 +17,11 @@ public static class BusinessEndpoints
     {
         var g = api.MapGroup("/businesses");
 
-        g.MapGet("/", async (AppDbContext db,
-            string? q, string? category, string? websiteStatus, string? pipeline, string? postal, string? city,
-            int? minScore, bool? hasPhone, bool? prospectsOnly, bool? followUpDue, string? sort, int page = 1, int pageSize = 50) =>
+        g.MapGet("/", async (AppDbContext db, [AsParameters] BusinessFilter f, int page = 1, int pageSize = 50) =>
         {
-            var query = db.Businesses.AsQueryable();
-            if (!string.IsNullOrWhiteSpace(q))
-            {
-                var term = q.Trim();
-                var digits = new string(term.Where(char.IsDigit).ToArray());
-                query = query.Where(b => b.Name.Contains(term) || (b.City != null && b.City.Contains(term)) || (b.Cvr != null && digits.Length >= 4 && b.Cvr.Contains(digits)) || (b.Phone != null && digits.Length >= 4 && b.Phone.Replace(" ", "").Contains(digits)));
-            }
-            if (!string.IsNullOrWhiteSpace(category)) query = query.Where(b => b.Category == category);
-            if (!string.IsNullOrWhiteSpace(websiteStatus))
-            {
-                var statuses = websiteStatus.Split(',').Select(s => Enum.TryParse<WebsiteStatus>(s, true, out var v) ? v : (WebsiteStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
-                if (statuses.Count > 0) query = query.Where(b => statuses.Contains(b.WebsiteStatus));
-            }
-            if (!string.IsNullOrWhiteSpace(pipeline))
-            {
-                var statuses = pipeline.Split(',').Select(s => Enum.TryParse<PipelineStatus>(s, true, out var v) ? v : (PipelineStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
-                if (statuses.Count > 0) query = query.Where(b => statuses.Contains(b.PipelineStatus));
-            }
-            if (!string.IsNullOrWhiteSpace(postal))
-            {
-                var parts = postal.Split('-', StringSplitOptions.TrimEntries);
-                if (parts.Length == 2) query = query.Where(b => b.PostalCode != null && string.Compare(b.PostalCode, parts[0]) >= 0 && string.Compare(b.PostalCode, parts[1]) <= 0);
-                else query = query.Where(b => b.PostalCode == postal.Trim());
-            }
-            if (!string.IsNullOrWhiteSpace(city)) query = query.Where(b => b.City != null && b.City.Contains(city.Trim()));
-            if (minScore.HasValue) query = query.Where(b => b.LeadScore >= minScore.Value);
-            if (hasPhone == true) query = query.Where(b => b.Phone != null && b.Phone != "");
-            if (prospectsOnly == true)
-                query = query.Where(b => !b.AdProtected && b.IsActive
-                    && (b.WebsiteStatus == WebsiteStatus.None || b.WebsiteStatus == WebsiteStatus.SocialOnly || b.WebsiteStatus == WebsiteStatus.BrokenWebsite || b.WebsiteStatus == WebsiteStatus.Unknown)
-                    && b.PipelineStatus != PipelineStatus.DoNotContact && b.PipelineStatus != PipelineStatus.Won && b.PipelineStatus != PipelineStatus.Lost);
-            if (followUpDue == true)
-            {
-                var end = DateTime.UtcNow.Date.AddDays(1);
-                query = query.Where(b => b.NextFollowUp != null && b.NextFollowUp < end);
-            }
+            var query = f.Apply(db.Businesses);
 
-            query = sort switch
+            query = f.Sort switch
             {
                 "name" => query.OrderBy(b => b.Name),
                 "newest" => query.OrderByDescending(b => b.CreatedAt),
@@ -73,6 +37,24 @@ public static class BusinessEndpoints
             var rows = await query.Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(b => new { B = b, HasSite = b.Sites.Any() }).ToListAsync();
             return Results.Ok(new PagedResult<BusinessListItem>(rows.Select(r => BusinessListItem.From(r.B, r.HasSite)).ToList(), total, page, pageSize));
+        });
+
+        // Kort: alle virksomheder med placering, der matcher de samme filtre som listen
+        g.MapGet("/map", async (AppDbContext db, [AsParameters] BusinessFilter f) =>
+        {
+            const int maxPoints = 5000;
+            var query = f.Apply(db.Businesses);
+            var located = query.Where(b => b.Latitude != null && b.Longitude != null);
+            var total = await query.CountAsync();
+            var locatedCount = await located.CountAsync();
+            var pending = await query.Where(b => b.Latitude == null && b.GeocodedAt == null && (b.PostalCode != null || (b.Street != null && b.City != null))).CountAsync();
+            var points = await located
+                .OrderByDescending(b => b.LeadScore).ThenBy(b => b.Id)
+                .Take(maxPoints)
+                .Select(b => new MapPoint(b.Id, b.Name, b.Latitude!.Value, b.Longitude!.Value, b.Category, b.WebsiteStatus, b.PipelineStatus,
+                    b.LeadScore, b.Phone, b.Street, b.PostalCode, b.City, b.AdProtected, b.Sites.Any(), b.GeocodeNote))
+                .ToListAsync();
+            return Results.Ok(new MapResult(points, total, locatedCount, pending, total - locatedCount - pending, locatedCount > points.Count));
         });
 
         g.MapGet("/{id:int}", async (int id, AppDbContext db, PriceEstimator pricing, SiteService sites, IOptions<WebMakerOptions> opt) =>
@@ -100,26 +82,46 @@ public static class BusinessEndpoints
             });
         });
 
-        g.MapPost("/", async (BusinessUpdate u, AppDbContext db, BusinessService svc) =>
+        g.MapPost("/", async (BusinessUpdate u, AppDbContext db, BusinessService svc, Geocoder geocoder, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(u.Name)) return Results.BadRequest(new { error = "Navn mangler" });
             var b = new Business { Source = "manual", Name = u.Name.Trim() };
             Apply(b, u);
             if (u.Category == null) b.Category = CategoryCatalog.FromText(b.Name).Key;
             svc.Recompute(b);
+            if (Geocoder.HasAddress(b)) await geocoder.GeocodeAsync(b, ct);
             db.Businesses.Add(b);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(ct);
             return Results.Ok(new { b.Id });
         });
 
-        g.MapPut("/{id:int}", async (int id, BusinessUpdate u, AppDbContext db, BusinessService svc) =>
+        g.MapPut("/{id:int}", async (int id, BusinessUpdate u, AppDbContext db, BusinessService svc, Geocoder geocoder, CancellationToken ct) =>
         {
-            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Id == id);
+            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (b == null) return Results.NotFound();
+            var oldAddress = (b.Street, b.PostalCode, b.City);
             Apply(b, u);
             svc.Recompute(b);
-            await db.SaveChangesAsync();
+            if ((b.Street, b.PostalCode, b.City) != oldAddress)
+            {
+                // Ny adresse: den gamle placering passer ikke længere
+                b.Latitude = b.Longitude = null;
+                b.GeocodedAt = null;
+                b.GeocodeNote = null;
+                if (Geocoder.HasAddress(b)) await geocoder.GeocodeAsync(b, ct);
+            }
+            await db.SaveChangesAsync(ct);
             return Results.Ok(MapBusiness(b));
+        });
+
+        g.MapPost("/{id:int}/geocode", async (int id, AppDbContext db, Geocoder geocoder, CancellationToken ct) =>
+        {
+            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (b == null) return Results.NotFound();
+            if (!Geocoder.HasAddress(b)) return Results.BadRequest(new { error = "Virksomheden har ingen adresse at slå op." });
+            var found = await geocoder.GeocodeAsync(b, ct);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { found, b.Latitude, b.Longitude, b.GeocodeNote });
         });
 
         g.MapDelete("/{id:int}", async (int id, AppDbContext db) =>
@@ -154,7 +156,7 @@ public static class BusinessEndpoints
             return Results.Ok(new { found = ok, b.FinancialYear, b.GrossProfit, b.Revenue, b.NetProfit, b.Equity });
         });
 
-        g.MapPost("/{id:int}/enrich", async (int id, AppDbContext db, BusinessService svc, CancellationToken ct) =>
+        g.MapPost("/{id:int}/enrich", async (int id, AppDbContext db, BusinessService svc, Geocoder geocoder, CancellationToken ct) =>
         {
             var b = await db.Businesses.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (b == null) return Results.NotFound();
@@ -162,6 +164,7 @@ public static class BusinessEndpoints
             try { ok = await svc.EnrichAsync(b, ct); }
             catch (HttpRequestException ex) { return Results.Problem($"CVR-opslag fejlede: {ex.Message}", statusCode: 502); }
             if (ok) svc.Log(b, ActivityType.Enrichment, $"Beriget fra CVR ({b.Cvr})");
+            if (ok && b.Latitude == null && Geocoder.HasAddress(b)) await geocoder.GeocodeAsync(b, ct);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { found = ok, business = MapBusiness(b) });
         });
@@ -238,6 +241,6 @@ public static class BusinessEndpoints
         b.InstagramUrl, b.OpeningHours, b.AdProtected, b.WebsiteStatus, b.WebsiteCheckNote, b.WebsiteCheckedAt, b.Employees,
         b.EmployeesInterval, b.GrossProfit, b.Revenue, b.NetProfit, b.Equity, b.FinancialYear, b.FinancialsCheckedAt, b.LeadScore,
         b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.PipelineStatus, b.NextFollowUp, b.LastContactedAt, b.ContactPerson,
-        b.ConsentToEmail, b.Source, b.CreatedAt, b.UpdatedAt
+        b.ConsentToEmail, b.Source, b.CreatedAt, b.UpdatedAt, b.GeocodeNote
     };
 }

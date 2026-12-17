@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using WebMaker.Api.Data;
+using WebMaker.Api.Services.Geocoding;
 using WebMaker.Api.Services.Sources;
 using WebMaker.Api.Services.WebsiteCheck;
 
@@ -10,7 +11,7 @@ namespace WebMaker.Api.Services.Import;
 
 public class ImportRequest
 {
-    /// <summary>"cvr" | "osm" | "check" | "financials"</summary>
+    /// <summary>"cvr" | "osm" | "check" | "financials" | "geocode"</summary>
     public string Source { get; set; } = "osm";
     public CvrSearchRequest? Cvr { get; set; }
     public OsmSearchRequest? Osm { get; set; }
@@ -26,6 +27,21 @@ public class ImportQueue
     private readonly Channel<int> _channel = Channel.CreateUnbounded<int>();
     public ValueTask EnqueueAsync(int jobId) => _channel.Writer.WriteAsync(jobId);
     public IAsyncEnumerable<int> ReadAllAsync(CancellationToken ct) => _channel.Reader.ReadAllAsync(ct);
+
+    /// <summary>Sætter et job i kø, der finder placering (koordinater) for de angivne virksomheder.</summary>
+    public async Task EnqueueGeocodeAsync(AppDbContext db, List<int> businessIds)
+    {
+        if (businessIds.Count == 0) return;
+        var job = new ImportJob
+        {
+            Source = "geocode",
+            Status = "Queued",
+            Query = JsonSerializer.Serialize(new ImportRequest { Source = "geocode", BusinessIds = businessIds, Limit = businessIds.Count }, ImportWorker.Json)
+        };
+        db.ImportJobs.Add(job);
+        await db.SaveChangesAsync();
+        await EnqueueAsync(job.Id);
+    }
 }
 
 /// <summary>Kører import-, hjemmesidetjek- og regnskabsjobs i baggrunden, så UI'et ikke venter.</summary>
@@ -118,6 +134,13 @@ public class ImportWorker : BackgroundService
                     req.CheckWebsites = req.Source == "check";
                     req.FetchFinancials = req.Source == "financials";
                     break;
+
+                case "geocode":
+                    await GeocodeAsync(job, req, db, sp.GetRequiredService<Geocoder>(), ct);
+                    job.Status = "Done";
+                    job.FinishedAt = DateTime.UtcNow;
+                    await db.SaveChangesAsync(CancellationToken.None);
+                    return;
             }
 
             if (req.CheckWebsites)
@@ -148,6 +171,14 @@ public class ImportWorker : BackgroundService
             job.WithoutWebsite = touched.Count(b => b.WebsiteStatus is WebsiteStatus.None or WebsiteStatus.SocialOnly or WebsiteStatus.BrokenWebsite);
             if (req.Source == "check") job.Updated = touched.Count;
             job.Status = "Done";
+
+            // CVR har kun adresser – find koordinater bagefter i et separat job, så importen ikke venter på det
+            if (req.Source == "cvr")
+            {
+                var needPlace = touched.Where(b => b.Latitude == null && Geocoder.HasAddress(b)).Select(b => b.Id).ToList();
+                await db.SaveChangesAsync(ct);
+                await sp.GetRequiredService<ImportQueue>().EnqueueGeocodeAsync(db, needPlace);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -157,5 +188,27 @@ public class ImportWorker : BackgroundService
         }
         job.FinishedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    /// <summary>Slår adresser op én ad gangen (Nominatim tillader 1/sek.). Found = antal forsøgt, Updated = antal placeret.</summary>
+    private async Task GeocodeAsync(ImportJob job, ImportRequest req, AppDbContext db, Geocoder geocoder, CancellationToken ct)
+    {
+        // GeocodedAt == null: ikke forsøgt endnu (adresseændringer nulstiller den). Så et genoptaget job springer de færdige over.
+        var q = db.Businesses.Where(b => b.Latitude == null && b.GeocodedAt == null);
+        if (req.BusinessIds is { Count: > 0 }) q = q.Where(b => req.BusinessIds.Contains(b.Id));
+        var list = await q.Where(b => b.PostalCode != null || (b.Street != null && b.City != null))
+            .OrderByDescending(b => b.LeadScore)
+            .Take(Math.Clamp(req.Limit, 1, 5000))
+            .ToListAsync(ct);
+        job.Found = list.Count;
+        await db.SaveChangesAsync(ct);
+
+        var done = 0;
+        foreach (var b in list)
+        {
+            if (await geocoder.GeocodeAsync(b, ct)) job.Updated++;
+            if (++done % 10 == 0) await db.SaveChangesAsync(ct);
+        }
+        await db.SaveChangesAsync(ct);
     }
 }

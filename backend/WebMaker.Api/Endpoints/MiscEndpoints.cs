@@ -10,6 +10,7 @@ using WebMaker.Api.Data;
 using WebMaker.Api.Services;
 using WebMaker.Api.Services.Categories;
 using WebMaker.Api.Services.Commands;
+using WebMaker.Api.Services.Geocoding;
 using WebMaker.Api.Services.Import;
 using WebMaker.Api.Services.Pricing;
 using WebMaker.Api.Services.Sites;
@@ -202,6 +203,8 @@ public static class MiscEndpoints
                 await db.SaveChangesAsync();
                 await queue.EnqueueAsync(check.Id);
             }
+            // Rækker uden lat/lon får en placering ud fra adressen
+            await queue.EnqueueGeocodeAsync(db, touched.Where(b => b.Latitude == null && Geocoder.HasAddress(b)).Select(b => b.Id).ToList());
             return Results.Ok(new { job.Id, job.Found, job.Created, job.Updated });
         }).DisableAntiforgery();
     }

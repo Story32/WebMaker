@@ -110,7 +110,7 @@ export default function Imports() {
             <tbody>
               {jobs.data.map(j => (
                 <tr key={j.id}>
-                  <td><strong>{({ osm: 'OpenStreetMap', cvr: 'CVR', csv: 'CSV', check: 'Hjemmesidetjek', financials: 'Regnskaber' } as Record<string, string>)[j.source] ?? j.source}</strong></td>
+                  <td><strong>{({ osm: 'OpenStreetMap', cvr: 'CVR', csv: 'CSV', check: 'Hjemmesidetjek', financials: 'Regnskaber', geocode: 'Placering på kort' } as Record<string, string>)[j.source] ?? j.source}</strong></td>
                   <td><Badge tone={j.status === 'Done' ? 'green' : j.status === 'Failed' ? 'red' : 'blue'}>{j.status === 'Running' ? <><Spinner /> Kører</> : j.status === 'Queued' ? 'I kø' : j.status === 'Done' ? 'Færdig' : 'Fejlet'}</Badge></td>
                   <td>{j.found}</td><td>{j.created}</td><td>{j.updated}</td><td>{j.withoutWebsite}</td>
                   <td><small>{ago(j.createdAt)}</small></td>

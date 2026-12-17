@@ -199,3 +199,45 @@ td .name { font-weight: 600; color: var(--ink); }
 .grid > .card + .card, .split > .card + .card { margin-top: 0; }
 .stack > small { display: block; }
 .stack > .btn { display: flex; width: fit-content; }
+
+/* ---------- Kort ---------- */
+.map-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.map-wrap { position: relative; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; box-shadow: var(--shadow); }
+.map { height: calc(100vh - 330px); min-height: 460px; background: #e8eef0; }
+.map-loading { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(255,255,255,.5); z-index: 500; }
+.map-empty { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 600; }
+
+/* Prikker: farve = hvor god en kunde de er */
+.pin { --c: var(--gray); background: none; border: 0; }
+.pin-lead { --c: #16a34a; }
+.pin-unknown { --c: #6b7280; }
+.pin-maybe { --c: #d97706; }
+.pin-has { --c: #dc2626; }
+.pin-won { --c: #2563eb; }
+.pin-muted { --c: #a8a29e; }
+.pin-dot { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); box-sizing: border-box; }
+.pin.approx .pin-dot { background: #fff; border: 2px dashed var(--c); }
+.pin-muted .pin-dot { opacity: .75; }
+.leaflet-marker-icon.pin:hover { z-index: 9999 !important; }
+
+/* Navne: vises ved siden af prikken, når man er zoomet ind (eller holder musen over) */
+.pin-label { position: absolute; left: 17px; top: 50%; transform: translateY(-50%); white-space: nowrap; font: 600 12px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; color: #111827;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; pointer-events: none; display: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.map.show-labels .pin-label, .leaflet-marker-icon.pin:hover .pin-label { display: block; }
+
+/* Klynger */
+.cluster { background: none; border: 0; }
+.cluster span { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; font: 700 12px system-ui, sans-serif;
+  background: rgba(17,24,39,.82); border: 3px solid rgba(255,255,255,.9); box-shadow: 0 1px 4px rgba(0,0,0,.3); box-sizing: border-box; }
+.cluster-md span { background: rgba(29,78,216,.85); }
+.cluster-lg span { background: rgba(109,40,217,.88); }
+
+/* Signaturforklaring og valgt virksomhed */
+.map-legend { position: absolute; left: 12px; bottom: 24px; z-index: 500; background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12px; box-shadow: var(--shadow); display: grid; gap: 5px; }
+.map-legend > div { display: flex; align-items: center; gap: 8px; }
+.legend-dot { display: inline-block; }
+.legend-dot .pin-dot { width: 12px; height: 12px; }
+.map-panel { position: absolute; top: 12px; right: 12px; z-index: 600; width: 320px; max-width: calc(100% - 24px); }
+.map-panel-close { position: absolute; top: 8px; right: 10px; border: 0; background: none; font-size: 20px; line-height: 1; cursor: pointer; color: var(--muted); }
+.map-panel h3 { font-size: 16px; padding-right: 20px; }
+@media (max-width: 900px) { .map-legend { display: none; } .map { height: 70vh; } }

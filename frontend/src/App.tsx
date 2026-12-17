@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import { api, setUnauthorizedHandler } from './api'
 import { CommandBar } from './components/CommandBar'
 import { Spinner } from './components/ui'
 import Dashboard from './pages/Dashboard'
 import Businesses from './pages/Businesses'
+// Kortet (Leaflet) hentes først, når siden åbnes, så resten af appen loader hurtigt
+const MapPage = lazy(() => import('./pages/MapPage'))
 import BusinessDetailPage from './pages/BusinessDetail'
 import Pipeline from './pages/Pipeline'
 import Sites from './pages/Sites'
@@ -42,6 +44,7 @@ export default function App() {
         <div className="logo"><span>W</span>WebMaker</div>
         <NavLink to="/" end>📊 Overblik</NavLink>
         <NavLink to="/businesses">🔎 Find kunder</NavLink>
+        <NavLink to="/map">🗺️ Kort</NavLink>
         <NavLink to="/pipeline">📞 Salgspipeline</NavLink>
         <NavLink to="/sites">🌐 Hjemmesider</NavLink>
         <NavLink to="/deals">💰 Aftaler</NavLink>
@@ -59,6 +62,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/businesses" element={<Businesses />} />
             <Route path="/businesses/:id" element={<BusinessDetailPage />} />
+            <Route path="/map" element={<Suspense fallback={<Spinner />}><MapPage /></Suspense>} />
             <Route path="/pipeline" element={<Pipeline />} />
             <Route path="/sites" element={<Sites />} />
             <Route path="/sites/:id" element={<SiteEditor />} />

@@ -29,6 +29,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.PostalCode).HasMaxLength(10);
             e.Property(x => x.City).HasMaxLength(100);
             e.Property(x => x.Municipality).HasMaxLength(100);
+            e.Property(x => x.GeocodeNote).HasMaxLength(30);
             e.Property(x => x.Phone).HasMaxLength(40);
             e.Property(x => x.Email).HasMaxLength(200);
             e.Property(x => x.Website).HasMaxLength(400);

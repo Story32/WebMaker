@@ -75,6 +75,10 @@ public class Business
     public string? Municipality { get; set; }
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
+    /// <summary>Hvornår adressen sidst blev slået op (geokodet). Sat ved både fund og ikke-fund, så vi ikke slår op igen og igen.</summary>
+    public DateTime? GeocodedAt { get; set; }
+    /// <summary>Hvor præcis placeringen er: "Kilde", "Adresse", "Vej", "Postnummer" eller "Ikke fundet".</summary>
+    public string? GeocodeNote { get; set; }
 
     // Contact
     public string? Phone { get; set; }

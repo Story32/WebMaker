@@ -74,8 +74,13 @@ public class BusinessService
         b.PostalCode ??= r.PostalCode;
         b.City ??= r.City;
         b.Municipality ??= r.Municipality;
-        b.Latitude ??= r.Latitude;
-        b.Longitude ??= r.Longitude;
+        if (b.Latitude == null && r.Latitude != null && r.Longitude != null)
+        {
+            b.Latitude = r.Latitude;
+            b.Longitude = r.Longitude;
+            b.GeocodeNote = "Kilde";
+            b.GeocodedAt = DateTime.UtcNow;
+        }
         b.Phone ??= r.Phone;
         b.Email ??= r.Email;
         if (b.Website == null && r.Website != null && !ContactNormalizer.IsSocial(r.Website)) { b.Website = r.Website; b.WebsiteStatus = WebsiteStatus.Unknown; }

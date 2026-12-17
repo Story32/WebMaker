@@ -8,6 +8,7 @@ using WebMaker.Api.Endpoints;
 using WebMaker.Api.Services;
 using WebMaker.Api.Services.Commands;
 using WebMaker.Api.Services.Financials;
+using WebMaker.Api.Services.Geocoding;
 using WebMaker.Api.Services.Import;
 using WebMaker.Api.Services.Pricing;
 using WebMaker.Api.Services.Sites;
@@ -41,6 +42,7 @@ builder.Services.AddHttpClient<CvrApiDkClient>();
 builder.Services.AddHttpClient<OverpassClient>();
 builder.Services.AddHttpClient<FinancialsClient>();
 builder.Services.AddHttpClient<AiCopywriter>();
+builder.Services.AddHttpClient<Geocoder>();
 builder.Services.AddHttpClient<WebsiteChecker>()
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
@@ -77,10 +79,7 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    if (db.Database.IsSqlServer() && db.Database.GetMigrations().Any())
-        db.Database.Migrate();
-    else
-        db.Database.EnsureCreated();
+    DatabaseInitializer.Initialize(db, app.Logger);
 }
 
 var opts = app.Services.GetRequiredService<IOptions<WebMakerOptions>>().Value;
