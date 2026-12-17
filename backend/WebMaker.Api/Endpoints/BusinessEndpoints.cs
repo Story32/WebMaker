@@ -6,6 +6,7 @@ using WebMaker.Api.Services.Categories;
 using WebMaker.Api.Services.Geocoding;
 using WebMaker.Api.Services.Outreach;
 using WebMaker.Api.Services.Pricing;
+using WebMaker.Api.Services.Regions;
 using WebMaker.Api.Services.Sites;
 using WebMaker.Api.Services.Sources;
 
@@ -17,22 +18,11 @@ public static class BusinessEndpoints
     {
         var g = api.MapGroup("/businesses");
 
-        g.MapGet("/", async (AppDbContext db, [AsParameters] BusinessFilter f, int page = 1, int pageSize = 50) =>
+        g.MapGet("/", async (AppDbContext db, [AsParameters] BusinessFilter f) =>
         {
-            var query = f.Apply(db.Businesses);
-
-            query = f.Sort switch
-            {
-                "name" => query.OrderBy(b => b.Name),
-                "newest" => query.OrderByDescending(b => b.CreatedAt),
-                "followup" => query.OrderBy(b => b.NextFollowUp == null).ThenBy(b => b.NextFollowUp),
-                "price" => query.OrderByDescending(b => b.SuggestedSetupPrice),
-                "contacted" => query.OrderByDescending(b => b.LastContactedAt),
-                _ => query.OrderByDescending(b => b.LeadScore).ThenBy(b => b.Name)
-            };
-
-            pageSize = Math.Clamp(pageSize, 1, 200);
-            page = Math.Max(1, page);
+            var query = f.Sorted(f.Apply(db.Businesses.AsQueryable()));
+            var pageSize = Math.Clamp(f.PageSize ?? 50, 1, 200);
+            var page = Math.Max(1, f.Page ?? 1);
             var total = await query.CountAsync();
             var rows = await query.Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(b => new { B = b, HasSite = b.Sites.Any() }).ToListAsync();
@@ -43,7 +33,7 @@ public static class BusinessEndpoints
         g.MapGet("/map", async (AppDbContext db, [AsParameters] BusinessFilter f) =>
         {
             const int maxPoints = 5000;
-            var query = f.Apply(db.Businesses);
+            var query = f.Apply(db.Businesses.AsQueryable());
             var located = query.Where(b => b.Latitude != null && b.Longitude != null);
             var total = await query.CountAsync();
             var locatedCount = await located.CountAsync();
@@ -55,6 +45,32 @@ public static class BusinessEndpoints
                     b.LeadScore, b.Phone, b.Street, b.PostalCode, b.City, b.AdProtected, b.Sites.Any(), b.GeocodeNote))
                 .ToListAsync();
             return Results.Ok(new MapResult(points, total, locatedCount, pending, total - locatedCount - pending, locatedCount > points.Count));
+        });
+
+        // Antal pr. region, by og branche – givet de øvrige filtre. Bruges til til-/fravalgs-filtrene.
+        g.MapGet("/facets", async (AppDbContext db, [AsParameters] BusinessFilter f) =>
+        {
+            var regionCounts = await f.Apply(db.Businesses.AsQueryable(), skip: "region")
+                .GroupBy(b => b.Region).Select(x => new { Key = x.Key, Count = x.Count() }).ToListAsync();
+            var cityCounts = await f.Apply(db.Businesses.AsQueryable(), skip: "city")
+                .Where(b => b.City != null)
+                .GroupBy(b => new { b.City, b.Region }).Select(x => new { x.Key.City, x.Key.Region, Count = x.Count() }).ToListAsync();
+            var categoryCounts = await f.Apply(db.Businesses.AsQueryable(), skip: "category")
+                .GroupBy(b => b.Category).Select(x => new { Key = x.Key, Count = x.Count() }).ToListAsync();
+
+            var regions = RegionCatalog.All.Select(r => new FacetItem(r.Key, r.Name, regionCounts.Where(c => c.Key == r.Key).Sum(c => c.Count), null)).ToList();
+            var unknown = regionCounts.Where(c => c.Key == null).Sum(c => c.Count);
+            if (unknown > 0) regions.Add(new FacetItem("Ukendt", "Ukendt region", unknown, null));
+
+            var cities = cityCounts.GroupBy(c => c.City!)
+                .Select(x => new FacetItem(x.Key, x.Key, x.Sum(c => c.Count), x.OrderByDescending(c => c.Count).First().Region))
+                .OrderByDescending(c => c.Count).ThenBy(c => c.Label).ToList();
+
+            var categories = CategoryCatalog.All.Concat(new[] { CategoryCatalog.Generic })
+                .Select(c => new FacetItem(c.Key, $"{c.Icon} {c.Label}", categoryCounts.Where(x => x.Key == c.Key).Sum(x => x.Count), null))
+                .OrderByDescending(c => c.Count).ToList();
+
+            return Results.Ok(new { regions, cities, categories });
         });
 
         g.MapGet("/{id:int}", async (int id, AppDbContext db, PriceEstimator pricing, SiteService sites, IOptions<WebMakerOptions> opt) =>
@@ -237,7 +253,7 @@ public static class BusinessEndpoints
     public static object MapBusiness(Business b) => new
     {
         b.Id, b.Name, b.Cvr, b.PNumber, b.CompanyForm, b.StartDate, b.IsActive, b.IndustryCode, b.IndustryText, b.Category,
-        b.Street, b.PostalCode, b.City, b.Municipality, b.Latitude, b.Longitude, b.Phone, b.Email, b.Website, b.FacebookUrl,
+        b.Street, b.PostalCode, b.City, b.Municipality, b.Region, b.Latitude, b.Longitude, b.Phone, b.Email, b.Website, b.FacebookUrl,
         b.InstagramUrl, b.OpeningHours, b.AdProtected, b.WebsiteStatus, b.WebsiteCheckNote, b.WebsiteCheckedAt, b.Employees,
         b.EmployeesInterval, b.GrossProfit, b.Revenue, b.NetProfit, b.Equity, b.FinancialYear, b.FinancialsCheckedAt, b.LeadScore,
         b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.PipelineStatus, b.NextFollowUp, b.LastContactedAt, b.ContactPerson,

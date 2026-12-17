@@ -80,6 +80,11 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     DatabaseInitializer.Initialize(db, app.Logger);
+
+    // Udfyld region på virksomheder der mangler den (fx data fra før regionsfilteret)
+    var missing = db.Businesses.Where(b => b.Region == null && (b.PostalCode != null || b.Municipality != null)).Take(50_000).ToList();
+    foreach (var b in missing) b.Region = WebMaker.Api.Services.Regions.RegionCatalog.Resolve(b.Municipality, b.PostalCode);
+    if (missing.Count > 0) db.SaveChanges();
 }
 
 var opts = app.Services.GetRequiredService<IOptions<WebMakerOptions>>().Value;

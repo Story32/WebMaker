@@ -36,10 +36,31 @@ public static class DatabaseInitializer
             .AsEnumerable().First() == 1;
         if (!tablesExist) return;
 
-        var initial = db.Database.GetMigrations().First();
+        var all = db.Database.GetMigrations().ToList();
+        var baseline = new List<string> { all.First() };
+        // Senere migrationer, hvis ændringer en ældre EnsureCreated-version kan have lavet i forvejen
+        foreach (var (suffix, table, column) in AlreadyCreatedBy)
+        {
+            var id = all.FirstOrDefault(m => m.EndsWith("_" + suffix));
+            if (id != null && ColumnExists(db, table, column)) baseline.Add(id);
+        }
+
         var history = db.GetService<IHistoryRepository>();
         db.Database.ExecuteSqlRaw(history.GetCreateIfNotExistsScript());
-        db.Database.ExecuteSqlRaw(history.GetInsertScript(new HistoryRow(initial, ProductInfo.GetVersion())));
-        log.LogWarning("Databasen var oprettet uden migrationer. Markerede {Migration} som kørt og opdaterer nu med de nyere migrationer.", initial);
+        foreach (var id in baseline)
+            db.Database.ExecuteSqlRaw(history.GetInsertScript(new HistoryRow(id, ProductInfo.GetVersion())));
+        log.LogWarning("Databasen var oprettet uden migrationer. Markerede {Migrations} som kørt og opdaterer nu med de øvrige migrationer.", string.Join(", ", baseline));
     }
+
+    /// <summary>Migration → kolonne, der viser at ændringen allerede findes (fx Region fra versionen med regionsfiltre).</summary>
+    private static readonly (string Suffix, string Table, string Column)[] AlreadyCreatedBy =
+    {
+        ("AddGeocoding", "Businesses", "GeocodedAt"),
+        ("AddRegion", "Businesses", "Region"),
+    };
+
+    private static bool ColumnExists(AppDbContext db, string table, string column) =>
+        db.Database.SqlQueryRaw<int>(
+            "SELECT CASE WHEN COL_LENGTH({0}, {1}) IS NULL THEN 0 ELSE 1 END AS Value", $"dbo.{table}", column)
+            .AsEnumerable().First() == 1;
 }

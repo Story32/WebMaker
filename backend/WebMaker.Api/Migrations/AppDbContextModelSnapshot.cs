@@ -193,6 +193,10 @@ namespace WebMaker.Api.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("nvarchar(10)");
 
+                    b.Property<string>("Region")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.Property<decimal?>("Revenue")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -244,6 +248,8 @@ namespace WebMaker.Api.Migrations
 
                     b.HasIndex("Category");
 
+                    b.HasIndex("City");
+
                     b.HasIndex("Cvr");
 
                     b.HasIndex("LeadScore");
@@ -255,6 +261,8 @@ namespace WebMaker.Api.Migrations
                     b.HasIndex("PipelineStatus");
 
                     b.HasIndex("PostalCode");
+
+                    b.HasIndex("Region");
 
                     b.HasIndex("WebsiteStatus");
 

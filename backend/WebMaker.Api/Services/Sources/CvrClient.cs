@@ -14,7 +14,10 @@ public class CvrSearchRequest
     public string? Category { get; set; }
     public int? PostalCodeFrom { get; set; }
     public int? PostalCodeTo { get; set; }
+    /// <summary>En eller flere kommuner, kommasepareret (fx "Odense, Svendborg").</summary>
     public string? Municipality { get; set; }
+    /// <summary>Regioner, fx ["Syddanmark"]. Oversættes til regionens kommuner.</summary>
+    public List<string> Regions { get; set; } = new();
     public bool OnlyWithoutWebsite { get; set; } = true;
     public bool ExcludeAdProtected { get; set; } = true;
     public int MaxResults { get; set; } = 500;
@@ -70,8 +73,16 @@ public class CvrClient
             must.Add(new JsonObject { ["range"] = new JsonObject { [$"{meta}.nyesteBeliggenhedsadresse.postnummer"] = range } });
         }
 
-        if (!string.IsNullOrWhiteSpace(r.Municipality))
-            must.Add(new JsonObject { ["match"] = new JsonObject { [$"{meta}.nyesteBeliggenhedsadresse.kommune.kommuneNavn"] = r.Municipality.Trim().ToUpperInvariant() } });
+        var municipalities = (r.Municipality ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        foreach (var region in r.Regions)
+            if (Regions.RegionCatalog.Get(region) is { } def) municipalities.AddRange(def.Municipalities);
+        if (municipalities.Count > 0)
+        {
+            var should = new JsonArray();
+            foreach (var m in municipalities.Distinct(StringComparer.OrdinalIgnoreCase))
+                should.Add(new JsonObject { ["match_phrase"] = new JsonObject { [$"{meta}.nyesteBeliggenhedsadresse.kommune.kommuneNavn"] = m.ToUpperInvariant() } });
+            must.Add(new JsonObject { ["bool"] = new JsonObject { ["should"] = should, ["minimum_should_match"] = 1 } });
+        }
 
         // Kun aktive virksomheder
         must.Add(new JsonObject { ["terms"] = new JsonObject { [$"{meta}.sammensatStatus"] = new JsonArray("Aktiv", "NORMAL") } });

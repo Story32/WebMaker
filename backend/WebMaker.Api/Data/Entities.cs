@@ -73,6 +73,8 @@ public class Business
     public string? PostalCode { get; set; }
     public string? City { get; set; }
     public string? Municipality { get; set; }
+    /// <summary>Region (Hovedstaden, Sjælland, Syddanmark, Midtjylland, Nordjylland) – udledes af kommune/postnummer.</summary>
+    public string? Region { get; set; }
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     /// <summary>Hvornår adressen sidst blev slået op (geokodet). Sat ved både fund og ikke-fund, så vi ikke slår op igen og igen.</summary>
