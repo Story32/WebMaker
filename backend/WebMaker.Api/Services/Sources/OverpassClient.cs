@@ -10,30 +10,55 @@ public class OsmSearchRequest
     public string Area { get; set; } = "";
     /// <summary>Kategori-nøgle fra kataloget. Tom = alle relevante typer.</summary>
     public string? Category { get; set; }
+    /// <summary>Flere områder i én forespørgsel (bruges af Søg). Lægges sammen med <see cref="Area"/>.</summary>
+    public List<string>? Areas { get; set; }
+    /// <summary>Flere brancher i én forespørgsel. Lægges sammen med <see cref="Category"/>.</summary>
+    public List<string>? Categories { get; set; }
     public bool OnlyWithoutWebsite { get; set; } = true;
     public int MaxResults { get; set; } = 1000;
+
+    public List<string> AllAreas() =>
+        (Areas ?? new()).Prepend(Area).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Tom liste = alle relevante typer.</summary>
+    public List<string> AllCategories() =>
+        (Categories ?? new()).Prepend(Category ?? "").Where(c => !string.IsNullOrWhiteSpace(c) && c != "generic")
+            .Distinct().ToList();
 }
 
 /// <summary>OpenStreetMap via Overpass API – gratis, ingen nøgle. God til butikker, frisører, restauranter og håndværkere.</summary>
 public class OverpassClient
 {
     private readonly HttpClient _http;
-    private static readonly string[] Endpoints = { "https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter" };
+    private readonly ILogger<OverpassClient> _log;
 
-    public OverpassClient(HttpClient http)
+    // Offentlige Overpass-servere. De er gratis, men ofte overbelastede – derfor spørges de alle på én gang.
+    public static string[] Endpoints { get; set; } =
+    {
+        "https://overpass-api.de/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+    };
+    /// <summary>Når brugeren venter (Søg): hele forespørgslen skal være besvaret inden for denne tid.</summary>
+    public static TimeSpan InteractiveDeadline { get; set; } = TimeSpan.FromSeconds(25);
+    /// <summary>I baggrunden: tid pr. runde.</summary>
+    public static TimeSpan BackgroundDeadline { get; set; } = TimeSpan.FromSeconds(100);
+    /// <summary>I baggrunden: pause før hver ny runde.</summary>
+    public static TimeSpan[] RetryDelays { get; set; } = { TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45) };
+
+    public OverpassClient(HttpClient http, ILogger<OverpassClient> log)
     {
         _http = http;
-        _http.Timeout = TimeSpan.FromSeconds(120);
+        _log = log;
+        _http.Timeout = Timeout.InfiniteTimeSpan; // styres pr. forespørgsel nedenfor
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("WebMaker/1.0");
     }
 
-    public static string BuildQuery(OsmSearchRequest r)
-    {
-        var area = r.Area.Replace("\"", "");
-        var sb = new StringBuilder();
-        sb.Append("[out:json][timeout:90];\n");
-        sb.Append($"area[\"name\"=\"{area}\"][\"boundary\"=\"administrative\"]->.a;\n(\n");
-        var tags = string.IsNullOrEmpty(r.Category)
+    /// <summary>OSM-tags for en branche som Overpass-filtre, fx ["craft"="electrician"].</summary>
+    private static IEnumerable<string> TagFilters(IReadOnlyList<string> categories) =>
+        categories.Count == 0
             ? new[] { "shop", "craft", "healthcare" }.Select(k => $"[\"{k}\"]")
                 .Concat(new[]
                 {
@@ -41,31 +66,110 @@ public class OverpassClient
                     "[\"office\"~\"^(accountant|lawyer|estate_agent|consulting|tax_advisor)$\"]",
                     "[\"leisure\"~\"^(fitness_centre|sports_centre|spa)$\"]"
                 })
-            : CategoryCatalog.Get(r.Category).OsmTags.Select(t => { var i = t.IndexOf('='); return $"[\"{t[..i]}\"=\"{t[(i + 1)..]}\"]"; });
+            : categories.SelectMany(c => CategoryCatalog.Get(c).OsmTags)
+                .Distinct()
+                .Select(t => { var i = t.IndexOf('='); return $"[\"{t[..i]}\"=\"{t[(i + 1)..]}\"]"; });
+
+    /// <summary>Én forespørgsel for alle områder og brancher – én tur til serveren i stedet for én pr. kombination.</summary>
+    public static string BuildQuery(OsmSearchRequest r, int serverTimeoutSeconds = 90)
+    {
+        var areas = r.AllAreas().Select(a => a.Replace("\"", "")).ToList();
+        var sb = new StringBuilder();
+        sb.Append($"[out:json][timeout:{serverTimeoutSeconds}];\n");
+        if (areas.Count == 1)
+            sb.Append($"area[\"name\"=\"{areas[0]}\"][\"boundary\"=\"administrative\"]->.a;\n");
+        else
+        {
+            sb.Append("(\n");
+            foreach (var a in areas) sb.Append($"  area[\"name\"=\"{a}\"][\"boundary\"=\"administrative\"];\n");
+            sb.Append(")->.a;\n");
+        }
+        sb.Append("(\n");
         var noWeb = r.OnlyWithoutWebsite ? "[!\"website\"][!\"contact:website\"]" : "";
-        foreach (var t in tags)
+        foreach (var t in TagFilters(r.AllCategories()))
             sb.Append($"  nwr{t}[\"name\"]{noWeb}(area.a);\n");
         sb.Append(");\nout center tags;");
         return sb.ToString();
     }
 
-    public async Task<List<RawBusiness>> SearchAsync(OsmSearchRequest r, CancellationToken ct = default)
+    /// <summary>
+    /// Spørger alle servere samtidig og bruger det første brugbare svar.
+    /// Interaktivt: én runde med en hård tidsgrænse. I baggrunden: flere runder med pauser imellem.
+    /// </summary>
+    public async Task<List<RawBusiness>> SearchAsync(OsmSearchRequest r, CancellationToken ct = default, bool interactive = false)
     {
-        if (string.IsNullOrWhiteSpace(r.Area)) throw new ArgumentException("Område skal angives (fx \"Odense Kommune\").");
-        var query = BuildQuery(r);
-        Exception? last = null;
-        foreach (var ep in Endpoints)
+        if (r.AllAreas().Count == 0) throw new ArgumentException("Område skal angives (fx \"Odense Kommune\").");
+        var deadline = interactive ? InteractiveDeadline : BackgroundDeadline;
+        var query = BuildQuery(r, (int)Math.Max(10, deadline.TotalSeconds - 2));
+        var rounds = interactive ? 0 : RetryDelays.Length;
+        var errors = new List<string>();
+        for (var round = 0; round <= rounds; round++)
         {
-            try
-            {
-                using var res = await _http.PostAsync(ep, new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("data", query) }), ct);
-                var json = await res.Content.ReadAsStringAsync(ct);
-                if (!res.IsSuccessStatusCode) { last = new HttpRequestException($"Overpass {(int)res.StatusCode}"); continue; }
-                return Parse(json).Take(r.MaxResults).ToList();
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { last = ex; }
+            if (round > 0) await Task.Delay(RetryDelays[round - 1], ct);
+            var (body, roundErrors) = await RaceAsync(query, deadline, ct);
+            if (body != null) return Parse(body).Take(r.MaxResults).ToList();
+            errors = roundErrors;
         }
-        throw last ?? new Exception("Overpass fejlede");
+        throw new OverpassUnavailableException(
+            (interactive
+                ? $"OpenStreetMap svarede ikke inden for {deadline.TotalSeconds:0} sek. – de gratis servere er overbelastede"
+                : "OpenStreetMaps gratis servere er overbelastede lige nu")
+            + " (" + string.Join("; ", errors) + ")");
+    }
+
+    private async Task<(string? Body, List<string> Errors)> RaceAsync(string query, TimeSpan deadline, CancellationToken ct)
+    {
+        using var all = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        all.CancelAfter(deadline);
+        var errors = new List<string>();
+        var pending = Endpoints.Select(ep => AskAsync(ep, query, all.Token)).ToList();
+        try
+        {
+            while (pending.Count > 0)
+            {
+                var finished = await Task.WhenAny(pending);
+                pending.Remove(finished);
+                var (host, body, error) = await finished;
+                if (body != null) return (body, errors);
+                errors.Add($"{host}: {error}");
+                _log.LogInformation("Overpass {Host} fejlede: {Error}", host, error);
+            }
+        }
+        finally { all.Cancel(); } // stop de langsomme, når én har svaret
+        ct.ThrowIfCancellationRequested();
+        return (null, errors);
+    }
+
+    private async Task<(string Host, string? Body, string? Error)> AskAsync(string endpoint, string query, CancellationToken token)
+    {
+        var host = new Uri(endpoint).Host;
+        try
+        {
+            using var res = await _http.PostAsync(endpoint, new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("data", query) }), token);
+            var body = await res.Content.ReadAsStringAsync(token);
+            var problem = Problem((int)res.StatusCode, body);
+            return problem == null ? (host, body, null) : (host, null, problem);
+        }
+        catch (OperationCanceledException) { return (host, null, "svarede ikke i tide"); }
+        catch (HttpRequestException ex) { return (host, null, ex.Message); }
+    }
+
+    /// <summary>Overpass svarer ofte 200 med en HTML-fejlside eller en JSON "remark" om timeout. Null = brugbart svar.</summary>
+    public static string? Problem(int status, string body)
+    {
+        var start = body.AsSpan().TrimStart();
+        if (status is < 200 or > 299) return $"HTTP {status}";
+        if (start.Length == 0 || start[0] != '{') return "svarede med en fejlside i stedet for data";
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("remark", out var remark) && remark.GetString() is { } text &&
+                (text.Contains("error", StringComparison.OrdinalIgnoreCase) || text.Contains("timed out", StringComparison.OrdinalIgnoreCase)))
+                return text.Length > 120 ? text[..120] : text;
+            if (!doc.RootElement.TryGetProperty("elements", out _)) return "svar uden data";
+        }
+        catch (JsonException) { return "ugyldigt svar"; }
+        return null;
     }
 
     public static IEnumerable<RawBusiness> Parse(string json)
@@ -105,7 +209,10 @@ public class OverpassClient
                 Name = name.Trim(),
                 Cvr = cvr,
                 Category = CategoryCatalog.FromOsmTags(tags).Key,
-                IndustryText = T("shop", "craft", "amenity", "healthcare", "office", "leisure"),
+                // Dansk branchenavn, når den kendes – OSM's egne tags er engelske ("electrician", "hairdresser")
+                IndustryText = CategoryCatalog.FromOsmTags(tags) is { Key: not "generic" } cat
+                    ? cat.Label
+                    : T("shop", "craft", "amenity", "healthcare", "office", "leisure"),
                 Street = street == null ? null : (hn == null ? street : $"{street} {hn}"),
                 PostalCode = T("addr:postcode"),
                 City = T("addr:city"),
@@ -121,4 +228,10 @@ public class OverpassClient
         }
         return list;
     }
+}
+
+/// <summary>Ingen Overpass-server gav et brugbart svar.</summary>
+public class OverpassUnavailableException : HttpRequestException
+{
+    public OverpassUnavailableException(string message) : base(message) { }
 }

@@ -17,4 +17,10 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Danske postnumre og byer (GeoNames, CC BY 4.0) – bygges ind i programmet -->
+    <Content Remove="Data\postnumre.json" />
+    <EmbeddedResource Include="Data\postnumre.json" LogicalName="WebMaker.postnumre.json" />
+  </ItemGroup>
+
 </Project>

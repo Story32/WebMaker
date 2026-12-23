@@ -4,10 +4,11 @@ import { api, type Business, type BusinessDetail, type Category, type DealStatus
 import { Badge, Spinner, useAction, useLoad, useToast } from '../components/ui'
 import {
   activityIcons, ago, copy, date, dateTime, dealLabels, dealTone, kr, mio, pipelineLabels, pipelineTone, scoreTone,
-  siteLabels, siteTone, smsHref, telHref, websiteLabels, websiteTone,
+  siteLabels, siteTone, smsHref, telHref, websiteHelp, websiteLabels, websiteTone,
 } from '../format'
+import { WebsiteCheckPanel } from '../components/WebsiteCheckPanel'
 
-type Tab = 'script' | 'info' | 'economy' | 'history'
+type Tab = 'script' | 'check' | 'info' | 'economy' | 'history'
 
 export default function BusinessDetailPage() {
   const { id } = useParams()
@@ -40,7 +41,8 @@ export default function BusinessDetailPage() {
             <span className={`score ${scoreTone(b.leadScore)}`} title="Lead-score">{b.leadScore}</span>
             <h1>{b.name}</h1>
             <Badge tone={pipelineTone[b.pipelineStatus]}>{pipelineLabels[b.pipelineStatus]}</Badge>
-            <Badge tone={websiteTone[b.websiteStatus]}>{websiteLabels[b.websiteStatus]}</Badge>
+            <span title={websiteHelp[b.websiteStatus]}><Badge tone={websiteTone[b.websiteStatus]}>{websiteLabels[b.websiteStatus]}</Badge></span>
+            {b.excludedReason && <Badge tone="gray">Frasorteret</Badge>}
           </div>
           <p>{data.category.icon} {b.industryText ?? data.category.label} · {[b.street, [b.postalCode, b.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || 'Ingen adresse'}{b.cvr && ` · CVR ${b.cvr}`}</p>
         </div>
@@ -57,7 +59,19 @@ export default function BusinessDetailPage() {
         </div>
       </div>
 
-      {est.warnings.map(w => <div key={w} className={`alert ${w.startsWith('Reklamebeskyttet') ? 'red' : 'amber'}`}>⚠️ {w}</div>)}
+      {est.warnings.filter(w => !w.startsWith('Frasorteret')).map(w => <div key={w} className={`alert ${w.startsWith('Reklamebeskyttet') ? 'red' : 'amber'}`}>⚠️ {w}</div>)}
+      {b.excludedReason && (
+        <div className="alert amber row between">
+          <span>🚫 Frasorteret: <strong>{b.excludedReason}</strong> – vises ikke i lister og på kortet, og hjemmesiden tjekkes ikke.</span>
+          <button className="btn sm" disabled={busy === 'include'} onClick={() => run('include', () => api.put(`/api/businesses/${b.id}`, { manualInclude: true }), 'Medtaget').then(reload)}>Medtag alligevel</button>
+        </div>
+      )}
+      {b.manualInclude && (
+        <div className="alert blue row between">
+          <span>Medtaget manuelt trods frasorteringsreglerne.</span>
+          <button className="btn sm" disabled={busy === 'include'} onClick={() => run('include', () => api.put(`/api/businesses/${b.id}`, { manualInclude: false }), 'Reglerne gælder igen').then(reload)}>Brug reglerne igen</button>
+        </div>
+      )}
 
       <div className="split">
         <div className="stack">
@@ -65,7 +79,7 @@ export default function BusinessDetailPage() {
 
           <div className="card">
             <div className="tabs">
-              {([['script', 'Manuskript & beskeder'], ['info', 'Oplysninger'], ['economy', 'Økonomi'], ['history', `Historik (${data.activities.length})`]] as [Tab, string][]).map(([k, l]) => (
+              {([['script', 'Manuskript & beskeder'], ['check', '🔎 Hjemmesidetjek'], ['info', 'Oplysninger'], ['economy', 'Økonomi'], ['history', `Historik (${data.activities.length})`]] as [Tab, string][]).map(([k, l]) => (
                 <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
               ))}
             </div>
@@ -92,6 +106,15 @@ export default function BusinessDetailPage() {
                   </div>
                 ))}
               </div>
+            )}
+
+            {tab === 'check' && (
+              data.websiteChecks.length > 0
+                ? <WebsiteCheckPanel run={data.websiteChecks[0]} older={data.websiteChecks.slice(1)} />
+                : <div className="stack">
+                    <small>Hjemmesiden er ikke tjekket med den nye metode endnu.{b.websiteCheckNote && <> Seneste note: {b.websiteCheckNote}</>}</small>
+                    <div><button className="btn sm" disabled={busy === 'check'} onClick={() => run('check', () => api.post(`/api/businesses/${b.id}/check-website`), 'Tjekket').then(reload)}>{busy === 'check' ? <Spinner /> : '🔎 Tjek hjemmeside nu'}</button></div>
+                  </div>
             )}
 
             {tab === 'info' && <InfoForm b={b} onSaved={reload} />}
@@ -156,7 +179,11 @@ export default function BusinessDetailPage() {
             <div className="row between"><h2 style={{ margin: 0 }}>🌐 Hjemmeside</h2>
               <button className="btn sm" disabled={busy === 'check'} onClick={() => run('check', () => api.post(`/api/businesses/${b.id}/check-website`), 'Tjekket').then(reload)}>{busy === 'check' ? <Spinner /> : 'Tjek igen'}</button>
             </div>
-            <p style={{ margin: '10px 0 4px' }}><Badge tone={websiteTone[b.websiteStatus]}>{websiteLabels[b.websiteStatus]}</Badge> <small>{b.websiteCheckNote}</small></p>
+            <p style={{ margin: '10px 0 4px' }}>
+              <span title={websiteHelp[b.websiteStatus]}><Badge tone={websiteTone[b.websiteStatus]}>{websiteLabels[b.websiteStatus]}</Badge></span>
+              {b.websiteMatchScore != null && <> <Badge tone="gray">score {b.websiteMatchScore}</Badge></>} <small>{b.websiteCheckNote}</small>
+            </p>
+            {data.websiteChecks.length > 0 && <button className="linklike" onClick={() => setTab('check')}><small>Se hvordan det er afgjort →</small></button>}
             {b.website && <div><a href={b.website} target="_blank" rel="noreferrer">{b.website}</a></div>}
             {b.facebookUrl && <div><a href={b.facebookUrl} target="_blank" rel="noreferrer">Facebook</a></div>}
             {b.instagramUrl && <div><a href={b.instagramUrl} target="_blank" rel="noreferrer">Instagram</a></div>}

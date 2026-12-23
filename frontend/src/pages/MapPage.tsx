@@ -4,25 +4,21 @@ import L from 'leaflet'
 import 'leaflet.markercluster'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
-import { api, qs, type Category, type ImportJob, type MapPoint, type MapResult, type WebsiteStatus } from '../api'
+import { api, qs, type Category, type ImportJob, type MapPoint, type MapResult } from '../api'
 import { Badge, Spinner, useAction, useLoad } from '../components/ui'
-import { pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteLabels, websiteTone } from '../format'
+import { pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteFilterOptions, websiteLabels, websiteTone } from '../format'
 
 const DENMARK: L.LatLngTuple = [56.1, 10.9]
 /** Fra dette zoomniveau står navnene ved siden af prikkerne. */
 const LABEL_ZOOM = 13
 
-const websiteFilters: { value: string; label: string }[] = [
-  { value: '', label: 'Alle' },
-  { value: 'None,SocialOnly,BrokenWebsite', label: 'Uden brugbar hjemmeside' },
-  ...(['None', 'SocialOnly', 'BrokenWebsite', 'PossibleWebsite', 'Unknown', 'HasWebsite'] as WebsiteStatus[]).map(s => ({ value: s, label: websiteLabels[s] })),
-]
+const websiteFilters = websiteFilterOptions
 
 type Tone = 'lead' | 'unknown' | 'maybe' | 'has' | 'won' | 'muted'
 const legend: { tone: Tone; label: string }[] = [
   { tone: 'lead', label: 'Ingen brugbar hjemmeside' },
   { tone: 'unknown', label: 'Ikke tjekket endnu' },
-  { tone: 'maybe', label: 'Muligvis hjemmeside' },
+  { tone: 'maybe', label: 'Usikker / tjek fejlede' },
   { tone: 'has', label: 'Har hjemmeside' },
   { tone: 'won', label: 'Din kunde' },
   { tone: 'muted', label: 'Ring ikke / nej tak' },
@@ -32,9 +28,9 @@ function toneOf(p: MapPoint): Tone {
   if (p.pipelineStatus === 'Won') return 'won'
   if (p.adProtected || p.pipelineStatus === 'DoNotContact' || p.pipelineStatus === 'Lost') return 'muted'
   switch (p.websiteStatus) {
-    case 'None': case 'SocialOnly': case 'BrokenWebsite': return 'lead'
-    case 'PossibleWebsite': return 'maybe'
-    case 'HasWebsite': return 'has'
+    case 'NoWebsiteFound': case 'SocialOnly': case 'BrokenWebsite': return 'lead'
+    case 'Uncertain': case 'CheckFailed': return 'maybe'
+    case 'WebsiteFound': return 'has'
     default: return 'unknown'
   }
 }
@@ -88,7 +84,7 @@ export default function MapPage() {
   useEffect(() => {
     let alive = true
     const check = () => api.get<ImportJob[]>('/api/imports')
-      .then(jobs => { if (alive) setGeocoding(jobs.some(j => j.source === 'geocode' && (j.status === 'Queued' || j.status === 'Running'))) })
+      .then(jobs => { if (alive) setGeocoding(jobs.some(j => (j.source === 'geocode' || j.source === 'enrich') && (j.status === 'Queued' || j.status === 'Running'))) })
       .catch(() => {})
     check()
     const t = setInterval(check, 10_000)

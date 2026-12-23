@@ -16,9 +16,11 @@ public class BusinessService
     private readonly FinancialsClient _financials;
     private readonly CvrClient _cvr;
     private readonly CvrApiDkClient _cvrApi;
+    private readonly LeadExclusion _exclusion;
 
-    public BusinessService(AppDbContext db, PriceEstimator pricing, WebsiteChecker checker, FinancialsClient financials, CvrClient cvr, CvrApiDkClient cvrApi)
+    public BusinessService(AppDbContext db, PriceEstimator pricing, WebsiteChecker checker, FinancialsClient financials, CvrClient cvr, CvrApiDkClient cvrApi, LeadExclusion exclusion)
     {
+        _exclusion = exclusion;
         _db = db;
         _pricing = pricing;
         _checker = checker;
@@ -30,6 +32,8 @@ public class BusinessService
     public void Recompute(Business b)
     {
         b.Region = Regions.RegionCatalog.Resolve(b.Municipality, b.PostalCode) ?? b.Region;
+        // Kvalificering: foreninger, myndigheder o.l. frasorteres (reglerne er konfigurerbare)
+        b.ExcludedReason = _exclusion.Evaluate(b);
         var est = _pricing.Estimate(b);
         b.LeadScore = est.LeadScore;
         b.SuggestedSetupPrice = est.SetupRecommended;
@@ -84,7 +88,7 @@ public class BusinessService
         }
         b.Phone ??= r.Phone;
         b.Email ??= r.Email;
-        if (b.Website == null && r.Website != null && !ContactNormalizer.IsSocial(r.Website)) { b.Website = r.Website; b.WebsiteStatus = WebsiteStatus.Unknown; }
+        if (b.Website == null && r.Website != null && !ContactNormalizer.IsSocial(r.Website)) { b.Website = r.Website; b.WebsiteStatus = WebsiteStatus.NotChecked; }
         b.FacebookUrl ??= r.FacebookUrl;
         b.InstagramUrl ??= r.InstagramUrl;
         b.OpeningHours ??= r.OpeningHours;
@@ -104,15 +108,56 @@ public class BusinessService
         return b;
     }
 
+    /// <summary>Gemmer resultatet på virksomheden og dokumentationen som et <see cref="WebsiteCheckRun"/>.</summary>
     public void ApplyWebsiteResult(Business b, WebsiteCheckResult r)
     {
+        // Godkendt CVR-match: faktisk branche og selskabsform (CVR vinder over fx OpenStreetMap-kategorien)
+        if (r.CvrRecord is { } c)
+        {
+            b.Cvr ??= c.Cvr;
+            b.CompanyForm ??= c.CompanyForm;
+            b.StartDate ??= c.StartDate;
+            if (!string.IsNullOrEmpty(c.IndustryCode)) { b.IndustryCode = c.IndustryCode; b.IndustryText = c.IndustryText ?? b.IndustryText; }
+            if (!string.IsNullOrEmpty(c.Category) && c.Category != "generic" && c.Category != b.Category)
+            {
+                Log(b, ActivityType.Enrichment, $"Branche rettet efter CVR: {b.Category} → {c.Category} ({c.IndustryText})");
+                b.Category = c.Category;
+            }
+            if (c.AdProtected == true) b.AdProtected = true;
+            b.Employees ??= c.Employees;
+            b.EmployeesInterval ??= c.EmployeesInterval;
+        }
+
         b.WebsiteStatus = r.Status;
-        b.WebsiteCheckNote = r.Note;
+        b.WebsiteCheckNote = r.Note.Length > 500 ? r.Note[..497] + "..." : r.Note;
         b.WebsiteCheckedAt = DateTime.UtcNow;
-        if (r.Url != null && (r.Status is WebsiteStatus.HasWebsite or WebsiteStatus.PossibleWebsite)) b.Website ??= r.Url;
-        if (r.Status == WebsiteStatus.HasWebsite && b.Website != r.Url && r.Url != null) b.Website = r.Url;
+        b.WebsiteMatchScore = r.Score;
+        // Kun en verificeret hjemmeside gemmes som virksomhedens – et muligt fund står i dokumentationen
+        if (r.Status == WebsiteStatus.WebsiteFound && r.Url != null) b.Website = r.Url;
+        foreach (var p in r.Evidence.SocialProfiles)
+        {
+            var host = UrlClassifier.Host(p) ?? "";
+            if (b.FacebookUrl == null && (host.EndsWith("facebook.com") || host == "fb.com")) b.FacebookUrl = p;
+            else if (b.InstagramUrl == null && host.EndsWith("instagram.com")) b.InstagramUrl = p;
+        }
+
+        _db.WebsiteCheckRuns.Add(new WebsiteCheckRun
+        {
+            BusinessId = b.Id,
+            Business = b,
+            CheckedAt = b.WebsiteCheckedAt.Value,
+            Status = r.Status,
+            Url = r.Url is { Length: > 400 } u ? u[..400] : r.Url,
+            MatchScore = r.Score,
+            Reason = r.Note.Length > 1000 ? r.Note[..1000] : r.Note,
+            WebSearch = r.Evidence.WebSearch,
+            DurationMs = r.DurationMs,
+            EvidenceJson = System.Text.Json.JsonSerializer.Serialize(r.Evidence, EvidenceJson),
+        });
         Recompute(b);
     }
+
+    public static readonly System.Text.Json.JsonSerializerOptions EvidenceJson = new(System.Text.Json.JsonSerializerDefaults.Web);
 
     public async Task<bool> FetchFinancialsAsync(Business b, CancellationToken ct = default)
     {

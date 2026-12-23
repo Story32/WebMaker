@@ -75,8 +75,8 @@ public class PriceEstimator
         {
             WebsiteStatus.BrokenWebsite => 1.05m,
             WebsiteStatus.SocialOnly => 1.0m,
-            WebsiteStatus.None => 1.0m,
-            WebsiteStatus.HasWebsite => 0.9m,
+            WebsiteStatus.NoWebsiteFound => 1.0m,
+            WebsiteStatus.WebsiteFound => 0.9m,
             _ => 1.0m
         };
         if (webMult != 1.0m) factors.Add(new($"Hjemmeside: {WebsiteLabel(b.WebsiteStatus)}", Pct(webMult)));
@@ -98,8 +98,10 @@ public class PriceEstimator
 
         var (score, reasons) = Score(b, cat, gp);
         if (b.AdProtected) warnings.Insert(0, "Reklamebeskyttet i CVR – må ikke kontaktes med uopfordret markedsføring.");
-        if (b.WebsiteStatus == WebsiteStatus.HasWebsite) warnings.Add("Har allerede en hjemmeside – sælg i stedet en bedre/modernere løsning.");
-        if (b.WebsiteStatus == WebsiteStatus.PossibleWebsite) warnings.Add("Der er muligvis en hjemmeside – tjek linket før du ringer.");
+        if (b.ExcludedReason != null) warnings.Insert(0, $"Frasorteret: {b.ExcludedReason} – sandsynligvis ikke en kunde.");
+        if (b.WebsiteStatus == WebsiteStatus.WebsiteFound) warnings.Add("Har allerede en hjemmeside – sælg i stedet en bedre/modernere løsning.");
+        if (b.WebsiteStatus == WebsiteStatus.Uncertain) warnings.Add("Hjemmesidetjekket er usikkert – se dokumentationen og tjek selv før du ringer.");
+        if (b.WebsiteStatus == WebsiteStatus.CheckFailed) warnings.Add("Hjemmesidetjekket fejlede – kør det igen før du ringer.");
 
         var summary = $"Foreslået pris {Kr(rec)} + {Kr(monthly)}/md. (interval {Kr(low)}–{Kr(high)}). {sizeLabel}.";
         return new PriceEstimate(low, rec, high, monthly, score, sizeLabel, summary, factors, reasons, warnings);
@@ -111,16 +113,18 @@ public class PriceEstimator
         if (b.AdProtected) return (0, new() { "Reklamebeskyttet – 0 point" });
         if (!b.IsActive) return (0, new() { "Ophørt virksomhed" });
         if (b.PipelineStatus == PipelineStatus.DoNotContact) return (0, new() { "Markeret 'Ring ikke'" });
+        if (b.ExcludedReason != null) return (0, new() { $"Frasorteret: {b.ExcludedReason}" });
 
         var s = 0;
         switch (b.WebsiteStatus)
         {
-            case WebsiteStatus.None: s += 35; reasons.Add("+35 ingen hjemmeside"); break;
+            case WebsiteStatus.NoWebsiteFound: s += 35; reasons.Add("+35 ingen hjemmeside fundet (verificeret)"); break;
             case WebsiteStatus.SocialOnly: s += 40; reasons.Add("+40 kun sociale medier (bevidst om online synlighed)"); break;
             case WebsiteStatus.BrokenWebsite: s += 35; reasons.Add("+35 hjemmeside virker ikke / er parkeret"); break;
-            case WebsiteStatus.Unknown: s += 20; reasons.Add("+20 hjemmeside ikke tjekket endnu"); break;
-            case WebsiteStatus.PossibleWebsite: s += 8; reasons.Add("+8 muligvis hjemmeside"); break;
-            case WebsiteStatus.HasWebsite: s += 0; reasons.Add("+0 har hjemmeside"); break;
+            case WebsiteStatus.NotChecked: s += 15; reasons.Add("+15 hjemmeside ikke tjekket endnu"); break;
+            case WebsiteStatus.CheckFailed: s += 10; reasons.Add("+10 hjemmesidetjekket fejlede"); break;
+            case WebsiteStatus.Uncertain: s += 8; reasons.Add("+8 usikkert om der er en hjemmeside"); break;
+            case WebsiteStatus.WebsiteFound: s += 0; reasons.Add("+0 har hjemmeside"); break;
         }
         if (!string.IsNullOrWhiteSpace(b.Phone)) { s += 15; reasons.Add("+15 telefonnummer kendt"); }
         else reasons.Add("+0 intet telefonnummer");
@@ -143,11 +147,12 @@ public class PriceEstimator
 
     public static string WebsiteLabel(WebsiteStatus s) => s switch
     {
-        WebsiteStatus.None => "ingen",
+        WebsiteStatus.NoWebsiteFound => "ingen hjemmeside fundet",
         WebsiteStatus.SocialOnly => "kun sociale medier",
-        WebsiteStatus.PossibleWebsite => "muligvis",
+        WebsiteStatus.Uncertain => "usikker",
+        WebsiteStatus.CheckFailed => "tjek fejlede",
         WebsiteStatus.BrokenWebsite => "virker ikke",
-        WebsiteStatus.HasWebsite => "har hjemmeside",
+        WebsiteStatus.WebsiteFound => "har hjemmeside",
         _ => "ikke tjekket"
     };
 

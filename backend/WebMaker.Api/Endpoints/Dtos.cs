@@ -5,17 +5,20 @@ namespace WebMaker.Api.Endpoints;
 
 public record FacetItem(string Value, string Label, int Count, string? Region);
 
+/// <summary>"Søg" på Find kunder: hvor og hvad der skal hentes fra kilderne.</summary>
+public record SearchFetchRequest(List<string>? Regions, List<string>? Cities, List<string>? Categories);
+
 public record PagedResult<T>(List<T> Items, int Total, int Page, int PageSize);
 
 public record BusinessListItem(
     int Id, string Name, string Category, string? IndustryText, string? City, string? PostalCode, string? Region, string? Phone,
     WebsiteStatus WebsiteStatus, PipelineStatus PipelineStatus, int LeadScore, decimal? SuggestedSetupPrice,
     decimal? SuggestedMonthlyPrice, int? Employees, decimal? GrossProfit, bool AdProtected, DateTime? NextFollowUp,
-    DateTime? LastContactedAt, bool HasSite, string? Cvr)
+    DateTime? LastContactedAt, bool HasSite, string? Cvr, string? WebsiteCheckNote, int? WebsiteMatchScore, string? ExcludedReason)
 {
     public static BusinessListItem From(Business b, bool hasSite) => new(
         b.Id, b.Name, b.Category, b.IndustryText, b.City, b.PostalCode, b.Region, b.Phone, b.WebsiteStatus, b.PipelineStatus, b.LeadScore,
-        b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.Employees, b.GrossProfit, b.AdProtected, b.NextFollowUp, b.LastContactedAt, hasSite, b.Cvr);
+        b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.Employees, b.GrossProfit, b.AdProtected, b.NextFollowUp, b.LastContactedAt, hasSite, b.Cvr, b.WebsiteCheckNote, b.WebsiteMatchScore, b.ExcludedReason);
 }
 
 public record MapPoint(
@@ -46,6 +49,8 @@ public class BusinessUpdate
     public bool? AdProtected { get; set; }
     public int? Employees { get; set; }
     public WebsiteStatus? WebsiteStatus { get; set; }
+    /// <summary>Medtag trods frasorteringsreglerne.</summary>
+    public bool? ManualInclude { get; set; }
 }
 
 public class ActivityCreate

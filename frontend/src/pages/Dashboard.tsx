@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Dashboard as D } from '../api'
 import { Badge, Empty, Spinner, useLoad } from '../components/ui'
-import { activityIcons, ago, dateTime, kr, num, pipelineLabels, pipelineTone, telHref, websiteLabels } from '../format'
+import { activityIcons, ago, dateTime, kr, num, pipelineLabels, pipelineTone, telHref, websiteHelp, websiteLabels, websiteOrder } from '../format'
 
 export default function Dashboard() {
   const { data, loading, error } = useLoad(() => api.get<D>('/api/dashboard'), [])
@@ -88,12 +88,34 @@ export default function Dashboard() {
           </div>
           <div className="card">
             <h2>Database ({num(data.total)} virksomheder)</h2>
-            {(['None', 'SocialOnly', 'BrokenWebsite', 'PossibleWebsite', 'Unknown', 'HasWebsite'] as const).map(s => (
-              <div key={s} className="row between" style={{ padding: '5px 0' }}>
+            {websiteOrder.map(s => (
+              <div key={s} className="row between" style={{ padding: '5px 0' }} title={websiteHelp[s]}>
                 <Link to={`/businesses?websiteStatus=${s}`}>{websiteLabels[s]}</Link>
                 <strong>{num(web[s] ?? 0)}</strong>
               </div>
             ))}
+            {data.excluded > 0 && (
+              <div className="row between" style={{ padding: '5px 0' }}>
+                <Link to="/businesses?excluded=only">Frasorteret (foreninger o.l.)</Link>
+                <strong>{num(data.excluded)}</strong>
+              </div>
+            )}
+          </div>
+          <div className="card">
+            <h2>🔎 Hjemmesidetjek</h2>
+            <div className="row between" style={{ padding: '5px 0' }}>
+              <span>Websøgning (Brave)</span>
+              {data.verification.webSearchConfigured
+                ? <Badge tone="green">{num(data.verification.webSearchUsedThisMonth)} / {num(data.verification.webSearchMonthlyBudget)} denne måned</Badge>
+                : <Badge tone="amber">Ikke sat op</Badge>}
+            </div>
+            <div className="row between" style={{ padding: '5px 0' }}>
+              <span>CVR-opslag i dag</span>
+              <strong>{num(data.verification.cvrLookupsToday)} / {num(data.verification.cvrDailyBudget)}</strong>
+            </div>
+            {!data.verification.webSearchConfigured && (
+              <small className="muted">Uden websøgning kan systemet ikke udelukke en hjemmeside, så leads markeres som <em>Usikker</em> i stedet for <em>Ingen hjemmeside fundet</em>. Sæt miljøvariablen <code>BRAVE_SEARCH_API_KEY</code>.</small>
+            )}
           </div>
           {data.unread > 0 && (
             <div className="alert blue"><Link to="/messages">✉️ {data.unread} ulæste beskeder fra kontaktformularer</Link></div>

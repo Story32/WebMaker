@@ -1,15 +1,39 @@
 import type { ActivityType, DealStatus, PipelineStatus, SiteStatus, WebsiteStatus } from './api'
 
 export const websiteLabels: Record<WebsiteStatus, string> = {
-  Unknown: 'Ikke tjekket',
-  None: 'Ingen hjemmeside',
-  SocialOnly: 'Kun sociale medier',
-  PossibleWebsite: 'Muligvis hjemmeside',
+  NotChecked: 'Ikke tjekket',
+  NoWebsiteFound: 'Ingen hjemmeside fundet',
+  SocialOnly: 'Kun sociale medier/platforme',
   BrokenWebsite: 'Hjemmeside virker ikke',
-  HasWebsite: 'Har hjemmeside',
+  Uncertain: 'Usikker – tjek selv',
+  CheckFailed: 'Tjek fejlede',
+  WebsiteFound: 'Har hjemmeside',
 }
 export const websiteTone: Record<WebsiteStatus, string> = {
-  Unknown: 'gray', None: 'green', SocialOnly: 'green', PossibleWebsite: 'amber', BrokenWebsite: 'green', HasWebsite: 'red',
+  NotChecked: 'gray', NoWebsiteFound: 'green', SocialOnly: 'green', BrokenWebsite: 'green', Uncertain: 'amber', CheckFailed: 'gray', WebsiteFound: 'red',
+}
+/** Forklaring af hver status (vises som tooltip og i dokumentationen). */
+export const websiteHelp: Record<WebsiteStatus, string> = {
+  NotChecked: 'Hjemmesidetjekket er ikke kørt endnu.',
+  NoWebsiteFound: 'Kendt hjemmeside, e-mail-domæne, gættede domæner og websøgning er gennemgået uden fund.',
+  SocialOnly: 'Kun profiler på sociale medier eller platforme (booking, portal) – ingen egen hjemmeside fundet.',
+  BrokenWebsite: 'Virksomhedens kendte hjemmeside er parkeret, svarer ikke eller domænet findes ikke.',
+  Uncertain: 'Et muligt website uden entydigt match – eller websøgning er ikke udført. Tjek selv før du ringer.',
+  CheckFailed: 'Netværks-, DNS- eller søgefejl forhindrede en konklusion. Kør tjekket igen.',
+  WebsiteFound: 'En hjemmeside er verificeret som virksomhedens (fx CVR, telefon, adresse eller placering passer).',
+}
+/** Rækkefølge i filtre og oversigter: de bedste leads først. */
+export const websiteOrder: WebsiteStatus[] = ['NoWebsiteFound', 'SocialOnly', 'BrokenWebsite', 'Uncertain', 'CheckFailed', 'NotChecked', 'WebsiteFound']
+/** Verificerede leads: ingen brugbar hjemmeside. */
+export const LEAD_STATUSES = 'NoWebsiteFound,SocialOnly,BrokenWebsite'
+export const websiteFilterOptions: { value: string; label: string }[] = [
+  { value: '', label: 'Alle' },
+  { value: LEAD_STATUSES, label: 'Uden brugbar hjemmeside (verificeret)' },
+  ...websiteOrder.map(s => ({ value: s, label: websiteLabels[s] })),
+]
+export const webSearchLabels: Record<string, string> = {
+  Done: 'Udført', NotConfigured: 'Ikke udført – BRAVE_SEARCH_API_KEY mangler', BudgetExhausted: 'Ikke udført – søgebudget brugt',
+  Failed: 'Fejlede', NotNeeded: 'Ikke nødvendig (fundet uden søgning)',
 }
 
 export const pipelineLabels: Record<PipelineStatus, string> = {

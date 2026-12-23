@@ -15,6 +15,7 @@ using WebMaker.Api.Services.Import;
 using WebMaker.Api.Services.Pricing;
 using WebMaker.Api.Services.Sites;
 using WebMaker.Api.Services.Sources;
+using WebMaker.Api.Services.WebsiteCheck;
 
 namespace WebMaker.Api.Endpoints;
 
@@ -50,14 +51,15 @@ public static class MiscEndpoints
 
     public static void MapMiscEndpoints(this RouteGroupBuilder api)
     {
-        api.MapGet("/dashboard", async (AppDbContext db) =>
+        api.MapGet("/dashboard", async (AppDbContext db, WebsiteChecker checker, IUsageBudget budget, IOptions<WebMakerOptions> opt) =>
         {
             var today = DateTime.UtcNow.Date;
-            var total = await db.Businesses.CountAsync();
-            var byWebsite = await db.Businesses.GroupBy(b => b.WebsiteStatus).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync();
+            var total = await db.Businesses.CountAsync(b => b.ExcludedReason == null);
+            var excluded = await db.Businesses.CountAsync(b => b.ExcludedReason != null);
+            var byWebsite = await db.Businesses.Where(b => b.ExcludedReason == null).GroupBy(b => b.WebsiteStatus).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync();
             var byPipeline = await db.Businesses.GroupBy(b => b.PipelineStatus).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync();
-            var prospects = await db.Businesses.CountAsync(b => !b.AdProtected && b.IsActive && b.Phone != null
-                && (b.WebsiteStatus == WebsiteStatus.None || b.WebsiteStatus == WebsiteStatus.SocialOnly || b.WebsiteStatus == WebsiteStatus.BrokenWebsite)
+            var prospects = await db.Businesses.CountAsync(b => !b.AdProtected && b.IsActive && b.Phone != null && b.ExcludedReason == null
+                && (b.WebsiteStatus == WebsiteStatus.NoWebsiteFound || b.WebsiteStatus == WebsiteStatus.SocialOnly || b.WebsiteStatus == WebsiteStatus.BrokenWebsite)
                 && b.PipelineStatus == PipelineStatus.New);
             var followUps = await db.Businesses.Where(b => b.NextFollowUp != null && b.NextFollowUp < today.AddDays(1))
                 .OrderBy(b => b.NextFollowUp).Take(20)
@@ -75,7 +77,15 @@ public static class MiscEndpoints
 
             return Results.Ok(new
             {
-                total, prospects, byWebsite, byPipeline, followUps, sites, liveSites, viewedToday, callsThisWeek, recent, unread,
+                total, excluded, prospects, byWebsite,
+                verification = new
+                {
+                    webSearchConfigured = checker.WebSearchConfigured,
+                    webSearchUsedThisMonth = await budget.UsedAsync(BraveSearchClient.Provider, DbUsageBudget.Month()),
+                    webSearchMonthlyBudget = opt.Value.Verification.Brave.MonthlyBudget,
+                    cvrLookupsToday = await budget.UsedAsync("cvrapi", DbUsageBudget.Day()),
+                    cvrDailyBudget = opt.Value.Verification.CvrDailyBudget,
+                }, byPipeline, followUps, sites, liveSites, viewedToday, callsThisWeek, recent, unread,
                 mrr = activeDeals.Sum(d => d.MonthlyPrice),
                 customers = activeDeals.Count,
                 setupRevenueThisMonth = activeDeals.Where(d => d.AcceptedAt >= monthStart).Sum(d => d.SetupPrice),
@@ -147,8 +157,46 @@ public static class MiscEndpoints
         });
 
         // Imports
-        api.MapGet("/imports", async (AppDbContext db) =>
-            Results.Ok(await db.ImportJobs.OrderByDescending(j => j.CreatedAt).Take(50).ToListAsync()));
+        api.MapGet("/imports", async (AppDbContext db, ImportProgress progress) =>
+        {
+            var jobs = await db.ImportJobs.OrderByDescending(j => j.CreatedAt).Take(50).ToListAsync();
+            // Fremdrift for kørende job (fase, x af y, starttidspunkt)
+            return Results.Ok(jobs.Select(j => new
+            {
+                j.Id, j.Source, j.Query, j.Status, j.Found, j.Created, j.Updated, j.WithoutWebsite, j.Excluded, j.Error, j.CreatedAt, j.FinishedAt,
+                progress = j.Status == "Running" ? progress.Get(j.Id) : null,
+            }));
+        });
+
+        // "Søg" på Find kunder: hent virksomheder fra kilderne for de valgte regioner/byer/brancher.
+        // Samme søgning hentes højst én gang pr. døgn (medmindre den fejlede).
+        api.MapPost("/imports/search", async (SearchFetchRequest req, AppDbContext db, ImportQueue queue, CvrClient cvr) =>
+        {
+            var plan = SearchFetchPlanner.Plan(req.Regions ?? new(), req.Cities ?? new(), req.Categories ?? new(), cvr.IsConfigured);
+            if (plan.Error != null) return Results.BadRequest(new { error = plan.Error });
+
+            var since = DateTime.UtcNow.AddHours(-24);
+            var recent = await db.ImportJobs.Where(j => j.CreatedAt > since && j.Status != "Failed" && (j.Source == "osm" || j.Source == "cvr"))
+                .OrderByDescending(j => j.Id)
+                .Select(j => new { j.Id, j.Query, j.Status }).ToListAsync();
+            var jobIds = new List<int>();
+            var reused = new List<int>();
+            foreach (var r in plan.Requests)
+            {
+                var query = JsonSerializer.Serialize(r, ImportWorker.Json);
+                r.Background = true;
+                var retried = JsonSerializer.Serialize(r, ImportWorker.Json); // samme søgning, hentet i baggrunden efter et timeout
+                r.Background = false;
+                var same = recent.FirstOrDefault(j => j.Query == query || (j.Query == retried && j.Status == "Done"));
+                if (same != null) { reused.Add(same.Id); continue; }
+                var job = new ImportJob { Source = r.Source, Query = query, Status = "Queued" };
+                db.ImportJobs.Add(job);
+                await db.SaveChangesAsync();
+                await queue.EnqueueAsync(job.Id);
+                jobIds.Add(job.Id);
+            }
+            return Results.Ok(new { jobIds, reusedJobIds = reused, plan.Areas, cvr = cvr.IsConfigured });
+        });
 
         api.MapPost("/imports", async (ImportRequest req, AppDbContext db, ImportQueue queue, CvrClient cvr) =>
         {
@@ -164,7 +212,7 @@ public static class MiscEndpoints
             };
             db.ImportJobs.Add(job);
             await db.SaveChangesAsync();
-            await queue.EnqueueAsync(job.Id);
+            await queue.EnqueueAsync(job.Id, ImportQueue.IsBackground(req.Source, req));
             return Results.Ok(new { job.Id });
         });
 
@@ -195,13 +243,13 @@ public static class MiscEndpoints
             await db.SaveChangesAsync();
 
             // Tjek hjemmesider i baggrunden
-            var ids = touched.Where(b => b.WebsiteStatus == WebsiteStatus.Unknown).Select(b => b.Id).ToList();
+            var ids = touched.Where(b => b.WebsiteStatus == WebsiteStatus.NotChecked && b.ExcludedReason == null).Select(b => b.Id).ToList();
             if (ids.Count > 0)
             {
                 var check = new ImportJob { Source = "check", Status = "Queued", Query = JsonSerializer.Serialize(new ImportRequest { Source = "check", BusinessIds = ids, Limit = ids.Count }, ImportWorker.Json) };
                 db.ImportJobs.Add(check);
                 await db.SaveChangesAsync();
-                await queue.EnqueueAsync(check.Id);
+                await queue.EnqueueAsync(check.Id, background: true);
             }
             // Rækker uden lat/lon får en placering ud fra adressen
             await queue.EnqueueGeocodeAsync(db, touched.Where(b => b.Latitude == null && Geocoder.HasAddress(b)).Select(b => b.Id).ToList());

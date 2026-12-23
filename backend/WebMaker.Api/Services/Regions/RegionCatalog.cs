@@ -90,5 +90,13 @@ public static class RegionCatalog
     public static string? Resolve(string? municipality, string? postalCode)
         => FromMunicipality(municipality) ?? FromPostalCode(postalCode);
 
+    /// <summary>Kommunens navn som administrativt område i OpenStreetMap, fx "Svendborg Kommune".</summary>
+    public static string OsmMunicipalityArea(string municipality) => Norm(municipality) switch
+    {
+        "københavn" => "Københavns Kommune",
+        "bornholm" => "Bornholms Regionskommune",
+        _ => $"{municipality.Trim()} Kommune"
+    };
+
     public static RegionDef? Get(string key) => All.FirstOrDefault(r => r.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
 }

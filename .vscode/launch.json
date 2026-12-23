@@ -1,0 +1,40 @@
+{
+  // F5 starter den konfiguration, der er valgt i Run and Debug (den øverste fra start).
+  "version": "0.2.0",
+  "compounds": [
+    {
+      "name": "WebMaker (backend + frontend)",
+      "configurations": ["Backend (https)", "Frontend (Vite)"],
+      "stopAll": true
+    }
+  ],
+  "configurations": [
+    {
+      "name": "Backend (https)",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/backend/WebMaker.Api/WebMaker.Api.csproj",
+      "launchConfigurationId": "TargetFramework=;https"
+    },
+    {
+      "name": "Backend (http)",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/backend/WebMaker.Api/WebMaker.Api.csproj",
+      "launchConfigurationId": "TargetFramework=;http"
+    },
+    {
+      "name": "Frontend (Vite)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "npm run dev",
+      "cwd": "${workspaceFolder}/frontend",
+      // Åbn appen, når Vite er klar
+      "serverReadyAction": {
+        "pattern": "ready in",
+        "uriFormat": "http://localhost:5173",
+        "action": "openExternally"
+      }
+    }
+  ]
+}

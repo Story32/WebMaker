@@ -272,3 +272,33 @@ td .name { font-weight: 600; color: var(--ink); }
 .filters.f3 { grid-template-columns: repeat(5, 1fr); margin-top: 10px; }
 @media (max-width: 1100px) { .filters.f2, .filters.f3 { grid-template-columns: 1fr 1fr 1fr; } }
 @media (max-width: 760px) { .filters.f2, .filters.f3 { grid-template-columns: 1fr; } }
+
+/* Søg-knap og status for hentning */
+.search-btn { margin-left: auto; min-width: 120px; }
+.fetch-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.fetch-status .spinner { vertical-align: middle; margin-right: 6px; }
+.fetch-error { display: block; margin-top: 4px; font-weight: 400; }
+
+/* Hjemmesidetjek – dokumentation */
+.linklike { background: none; border: 0; padding: 0; color: var(--blue); cursor: pointer; }
+.linklike:hover { text-decoration: underline; }
+.check-panel h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; color: var(--gray); }
+.check-reason { margin: 10px 0 4px; font-weight: 500; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 14px; }
+.check-list { margin: 0; padding-left: 18px; }
+.check-list.plain { list-style: none; padding-left: 0; }
+.check-list.plain li { padding: 2px 0; overflow-wrap: anywhere; }
+.check-list code { font-size: 12px; }
+.check-candidate { border: 1px solid var(--border, #e5e7eb); border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; }
+.check-candidate summary { cursor: pointer; overflow-wrap: anywhere; }
+.check-candidate-body { padding: 6px 0 2px 4px; }
+.check-candidate .pos { color: var(--green); }
+.check-candidate .neg { color: var(--red); }
+
+/* Fremdrift for Søg */
+.fetch-clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.progress-bar { height: 6px; border-radius: 999px; background: rgba(0,0,0,.08); margin: 8px 0; overflow: hidden; }
+.progress-bar > div { height: 100%; background: var(--blue); transition: width .6s ease; }
+.fetch-jobs { list-style: none; margin: 0 0 6px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 18px; font-weight: 400; }
+.fetch-jobs li { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 2px 0; }
+.fetch-job-name { font-weight: 600; }

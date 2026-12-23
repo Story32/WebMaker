@@ -61,6 +61,39 @@ public partial class Geocoder
         return true;
     }
 
+    /// <summary>
+    /// Omvendt opslag: finder vej, husnummer, postnummer og by ud fra virksomhedens koordinater og udfylder de tomme felter.
+    /// Bruges til virksomheder fra OpenStreetMap, som ofte kun har en placering. Returnerer true hvis der kom en adresse.
+    /// </summary>
+    public async Task<bool> ReverseAsync(Business b, CancellationToken ct = default)
+    {
+        if (b.Latitude == null || b.Longitude == null) return false;
+        JsonElement? addr;
+        try
+        {
+            addr = await RequestAsync($"reverse?lat={b.Latitude.Value.ToString(CultureInfo.InvariantCulture)}&lon={b.Longitude.Value.ToString(CultureInfo.InvariantCulture)}&format=jsonv2&addressdetails=1&zoom=18",
+                root => root.TryGetProperty("address", out var a) ? a.Clone() : (JsonElement?)null, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException && !ct.IsCancellationRequested)
+        {
+            _log.LogWarning("Omvendt opslag fejlede for {Name}: {Message}", b.Name, ex.Message);
+            return false;
+        }
+        if (addr is not { } a) return false;
+
+        string? S(params string[] keys) { foreach (var k in keys) if (a.TryGetProperty(k, out var v) && v.GetString() is { Length: > 0 } s) return s; return null; }
+        var postcode = S("postcode");
+        var road = S("road", "pedestrian", "footway");
+        var number = S("house_number");
+        var town = Regions.PostalTowns.ByPostalCode(postcode);
+
+        b.PostalCode ??= town != null || postcode?.Length == 4 ? postcode : null;
+        b.City ??= town?.Name ?? S("city", "town", "village", "suburb");
+        b.Street ??= road == null ? null : number == null ? road : $"{road} {number}";
+        b.Municipality ??= town?.Municipality ?? S("municipality")?.Replace(" Kommune", "");
+        return b.PostalCode != null || b.City != null;
+    }
+
     public async Task<GeocodeResult?> LookupAsync(string? street, string? postalCode, string? city, CancellationToken ct = default)
     {
         street = CleanStreet(street);
@@ -91,9 +124,15 @@ public partial class Geocoder
         query["format"] = "jsonv2";
         query["addressdetails"] = "1";
         query["limit"] = "1";
-        if (!string.IsNullOrWhiteSpace(_opt.Email)) query["email"] = _opt.Email;
         var qs = string.Join("&", query.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value!)}"));
-        var url = $"{_opt.NominatimUrl.TrimEnd('/')}/search?{qs}";
+        return await RequestAsync($"search?{qs}", Parse, ct);
+    }
+
+    /// <summary>Ét kald til Nominatim – højst ét i sekundet for hele processen.</summary>
+    private async Task<T?> RequestAsync<T>(string pathAndQuery, Func<JsonElement, T?> read, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(_opt.Email)) pathAndQuery += $"&email={Uri.EscapeDataString(_opt.Email)}";
+        var url = $"{_opt.NominatimUrl.TrimEnd('/')}/{pathAndQuery}";
 
         await Gate.WaitAsync(ct);
         try
@@ -105,7 +144,7 @@ public partial class Geocoder
             res.EnsureSuccessStatusCode();
             await using var stream = await res.Content.ReadAsStreamAsync(ct);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-            return Parse(doc.RootElement);
+            return read(doc.RootElement);
         }
         finally
         {

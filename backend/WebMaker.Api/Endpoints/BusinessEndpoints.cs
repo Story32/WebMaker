@@ -9,6 +9,7 @@ using WebMaker.Api.Services.Pricing;
 using WebMaker.Api.Services.Regions;
 using WebMaker.Api.Services.Sites;
 using WebMaker.Api.Services.Sources;
+using WebMaker.Api.Services.WebsiteCheck;
 
 namespace WebMaker.Api.Endpoints;
 
@@ -62,9 +63,17 @@ public static class BusinessEndpoints
             var unknown = regionCounts.Where(c => c.Key == null).Sum(c => c.Count);
             if (unknown > 0) regions.Add(new FacetItem("Ukendt", "Ukendt region", unknown, null));
 
-            var cities = cityCounts.GroupBy(c => c.City!)
-                .Select(x => new FacetItem(x.Key, x.Key, x.Sum(c => c.Count), x.OrderByDescending(c => c.Count).First().Region))
-                .OrderByDescending(c => c.Count).ThenBy(c => c.Label).ToList();
+            // Byer: dem der findes i databasen (med antal) + alle danske postdistrikter i de valgte regioner (antal 0),
+            // så man kan vælge en by, før der er hentet data fra den
+            var dbCities = cityCounts.GroupBy(c => c.City!, StringComparer.OrdinalIgnoreCase)
+                .Select(x => new FacetItem(x.Key, x.Key, x.Sum(c => c.Count), x.OrderByDescending(c => c.Count).First().Region ?? PostalTowns.Get(x.Key)?.Region))
+                .ToList();
+            var known = new HashSet<string>(dbCities.Select(c => c.Value), StringComparer.OrdinalIgnoreCase);
+            var staticCities = PostalTowns.InRegions(BusinessFilter.Split(f.Regions), BusinessFilter.Split(f.ExcludeRegions))
+                .Where(t => !known.Contains(t.Name))
+                .Select(t => new FacetItem(t.Name, t.Name, 0, t.Region));
+            var cities = dbCities.Concat(staticCities)
+                .OrderByDescending(c => c.Count).ThenBy(c => c.Label, StringComparer.Create(new System.Globalization.CultureInfo("da-DK"), false)).ToList();
 
             var categories = CategoryCatalog.All.Concat(new[] { CategoryCatalog.Generic })
                 .Select(c => new FacetItem(c.Key, $"{c.Icon} {c.Label}", categoryCounts.Where(x => x.Key == c.Key).Sum(x => x.Count), null))
@@ -81,6 +90,7 @@ public static class BusinessEndpoints
             var siteList = await db.Sites.Where(s => s.BusinessId == id).OrderByDescending(s => s.CreatedAt).ToListAsync();
             var deals = await db.Deals.Where(d => d.BusinessId == id).OrderByDescending(d => d.CreatedAt).ToListAsync();
             var reports = await db.FinancialReports.Where(f => f.BusinessId == id).OrderByDescending(f => f.Year).ToListAsync();
+            var checks = await db.WebsiteCheckRuns.Where(r => r.BusinessId == id).OrderByDescending(r => r.CheckedAt).Take(5).ToListAsync();
             var est = pricing.Estimate(b);
             var siteUrl = siteList.Count > 0 ? sites.PublicUrl(siteList[0]) : null;
             var cat = CategoryCatalog.Get(b.Category);
@@ -94,6 +104,7 @@ public static class BusinessEndpoints
                 deals = deals.Select(d => new { d.Id, d.SetupPrice, d.MonthlyPrice, d.Status, d.CreatedAt, d.AcceptedAt, d.CancelledAt, d.Notes, d.SiteId }),
                 financials = reports.Select(f => new { f.Year, f.PeriodStart, f.PeriodEnd, f.Revenue, f.GrossProfit, f.NetProfit, f.Equity, f.Employees, f.SourceUrl }),
                 activities = activities.Select(a => new { a.Id, a.Type, a.Text, a.CreatedAt }),
+                websiteChecks = checks.Select(MapCheck),
                 outreach = OutreachTemplates.For(b, siteUrl, b.SuggestedSetupPrice ?? est.SetupRecommended, b.SuggestedMonthlyPrice ?? est.Monthly, opt.Value.Seller),
             });
         });
@@ -156,7 +167,7 @@ public static class BusinessEndpoints
             await svc.CheckWebsiteAsync(b, ct);
             svc.Log(b, ActivityType.Enrichment, $"Hjemmesidetjek: {PriceEstimator.WebsiteLabel(b.WebsiteStatus)} – {b.WebsiteCheckNote}");
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { b.WebsiteStatus, b.WebsiteCheckNote, b.Website });
+            return Results.Ok(new { b.WebsiteStatus, b.WebsiteCheckNote, b.Website, b.WebsiteMatchScore, b.ExcludedReason });
         });
 
         g.MapPost("/{id:int}/fetch-financials", async (int id, AppDbContext db, BusinessService svc, CancellationToken ct) =>
@@ -237,7 +248,7 @@ public static class BusinessEndpoints
         if (u.City != null) b.City = NullIfEmpty(u.City);
         if (u.Phone != null) b.Phone = ContactNormalizer.Phone(NullIfEmpty(u.Phone));
         if (u.Email != null) b.Email = NullIfEmpty(u.Email);
-        if (u.Website != null) { b.Website = ContactNormalizer.Url(NullIfEmpty(u.Website)); b.WebsiteStatus = WebsiteStatus.Unknown; }
+        if (u.Website != null) { b.Website = ContactNormalizer.Url(NullIfEmpty(u.Website)); b.WebsiteStatus = WebsiteStatus.NotChecked; }
         if (u.FacebookUrl != null) b.FacebookUrl = ContactNormalizer.Url(NullIfEmpty(u.FacebookUrl));
         if (u.InstagramUrl != null) b.InstagramUrl = ContactNormalizer.Url(NullIfEmpty(u.InstagramUrl));
         if (u.OpeningHours != null) b.OpeningHours = NullIfEmpty(u.OpeningHours);
@@ -245,7 +256,8 @@ public static class BusinessEndpoints
         if (u.ConsentToEmail.HasValue) b.ConsentToEmail = u.ConsentToEmail.Value;
         if (u.AdProtected.HasValue) b.AdProtected = u.AdProtected.Value;
         if (u.Employees.HasValue) b.Employees = u.Employees;
-        if (u.WebsiteStatus.HasValue) { b.WebsiteStatus = u.WebsiteStatus.Value; b.WebsiteCheckNote = "Sat manuelt"; b.WebsiteCheckedAt = DateTime.UtcNow; }
+        if (u.WebsiteStatus.HasValue) { b.WebsiteStatus = u.WebsiteStatus.Value; b.WebsiteCheckNote = "Sat manuelt"; b.WebsiteCheckedAt = DateTime.UtcNow; b.WebsiteMatchScore = null; }
+        if (u.ManualInclude.HasValue) b.ManualInclude = u.ManualInclude.Value;
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
@@ -257,6 +269,14 @@ public static class BusinessEndpoints
         b.InstagramUrl, b.OpeningHours, b.AdProtected, b.WebsiteStatus, b.WebsiteCheckNote, b.WebsiteCheckedAt, b.Employees,
         b.EmployeesInterval, b.GrossProfit, b.Revenue, b.NetProfit, b.Equity, b.FinancialYear, b.FinancialsCheckedAt, b.LeadScore,
         b.SuggestedSetupPrice, b.SuggestedMonthlyPrice, b.PipelineStatus, b.NextFollowUp, b.LastContactedAt, b.ContactPerson,
-        b.ConsentToEmail, b.Source, b.CreatedAt, b.UpdatedAt, b.GeocodeNote
+        b.ConsentToEmail, b.Source, b.CreatedAt, b.UpdatedAt, b.GeocodeNote, b.WebsiteMatchScore, b.ExcludedReason, b.ManualInclude
     };
+
+    public static object MapCheck(WebsiteCheckRun r)
+    {
+        WebsiteEvidence? evidence = null;
+        try { evidence = System.Text.Json.JsonSerializer.Deserialize<WebsiteEvidence>(r.EvidenceJson, BusinessService.EvidenceJson); }
+        catch (System.Text.Json.JsonException) { }
+        return new { r.Id, r.CheckedAt, r.Status, r.Url, r.MatchScore, r.Reason, r.WebSearch, r.DurationMs, evidence };
+    }
 }

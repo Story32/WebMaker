@@ -1,4 +1,4 @@
-export type WebsiteStatus = 'Unknown' | 'None' | 'SocialOnly' | 'PossibleWebsite' | 'BrokenWebsite' | 'HasWebsite'
+export type WebsiteStatus = 'NotChecked' | 'WebsiteFound' | 'NoWebsiteFound' | 'SocialOnly' | 'Uncertain' | 'CheckFailed' | 'BrokenWebsite'
 export type PipelineStatus = 'New' | 'NoAnswer' | 'CallBack' | 'Interested' | 'Offered' | 'Won' | 'Lost' | 'DoNotContact'
 export type SiteStatus = 'Draft' | 'Live' | 'Paused'
 export type DealStatus = 'Offered' | 'Accepted' | 'Active' | 'Cancelled'
@@ -8,7 +8,7 @@ export interface BusinessListItem {
   id: number; name: string; category: string; industryText?: string; city?: string; postalCode?: string; region?: string; phone?: string
   websiteStatus: WebsiteStatus; pipelineStatus: PipelineStatus; leadScore: number; suggestedSetupPrice?: number
   suggestedMonthlyPrice?: number; employees?: number; grossProfit?: number; adProtected: boolean; nextFollowUp?: string
-  lastContactedAt?: string; hasSite: boolean; cvr?: string
+  lastContactedAt?: string; hasSite: boolean; cvr?: string; websiteCheckNote?: string; websiteMatchScore?: number; excludedReason?: string
 }
 export interface FacetItem { value: string; label: string; count: number; region?: string | null }
 export interface Facets { regions: FacetItem[]; cities: FacetItem[]; categories: FacetItem[] }
@@ -32,7 +32,21 @@ export interface Business {
   revenue?: number; netProfit?: number; equity?: number; financialYear?: number; financialsCheckedAt?: string; leadScore: number
   suggestedSetupPrice?: number; suggestedMonthlyPrice?: number; pipelineStatus: PipelineStatus; nextFollowUp?: string
   lastContactedAt?: string; contactPerson?: string; consentToEmail: boolean; source: string; createdAt: string; updatedAt: string
-  geocodeNote?: string
+  geocodeNote?: string; websiteMatchScore?: number; excludedReason?: string; manualInclude: boolean
+}
+
+/** Dokumentation for ét hjemmesidetjek. */
+export interface WebsiteEvidence {
+  sources: string[]; webSearch: string; webSearchNote?: string
+  domains: { domain: string; origin: string; dns: string; detail?: string }[]
+  searches: { query: string; status: string; results: number; evaluated: number; cached: boolean; error?: string }[]
+  candidates: { url: string; finalUrl?: string; origin: string; kind: string; http: string; redirects: string[]; parked?: string; score: number; verdict: string; signals: string[]; conflict?: string }[]
+  cvr?: { accepted: boolean; cvr?: string; name?: string; industryCode?: string; industryText?: string; companyForm?: string; similarity: number; reason: string }
+  socialProfiles: string[]; notes: string[]
+}
+export interface WebsiteCheckRun {
+  id: number; checkedAt: string; status: WebsiteStatus; url?: string; matchScore?: number; reason: string; webSearch: string; durationMs: number
+  evidence?: WebsiteEvidence
 }
 export interface PriceEstimate {
   setupLow: number; setupRecommended: number; setupHigh: number; monthly: number; leadScore: number; sizeLabel: string
@@ -46,6 +60,7 @@ export interface ActivityRow { id: number; type: ActivityType; text: string; cre
 export interface BusinessDetail {
   business: Business; category: { key: string; label: string; icon: string }; estimate: PriceEstimate
   sites: SiteRef[]; deals: DealRef[]; financials: FinancialRow[]; activities: ActivityRow[]; outreach: OutreachTemplate[]
+  websiteChecks: WebsiteCheckRun[]
 }
 
 export interface SiteServiceItem { name: string; description?: string; price?: string }
@@ -68,10 +83,14 @@ export interface SiteListItem {
   url: string; unreadMessages: number
 }
 export interface DealListItem extends DealRef { businessId: number; businessName: string }
-export interface ImportJob { id: number; source: string; query: string; status: string; found: number; created: number; updated: number; withoutWebsite: number; error?: string; createdAt: string; finishedAt?: string }
+export interface ImportJob { id: number; source: string; query: string; status: string; found: number; created: number; updated: number; withoutWebsite: number; excluded: number; error?: string; createdAt: string; finishedAt?: string
+  /** Kun for kørende job: hvad det laver lige nu. */
+  progress?: { phase: string; done: number; total: number; startedAt: string } | null }
 export interface Category { key: string; label: string; icon: string; cvrPrefixes: string[]; primaryColor: string; accentColor: string }
 export interface Dashboard {
-  total: number; prospects: number; byWebsite: { status: WebsiteStatus; count: number }[]; byPipeline: { status: PipelineStatus; count: number }[]
+  total: number; excluded: number; prospects: number
+  verification: { webSearchConfigured: boolean; webSearchUsedThisMonth: number; webSearchMonthlyBudget: number; cvrLookupsToday: number; cvrDailyBudget: number }
+  byWebsite: { status: WebsiteStatus; count: number }[]; byPipeline: { status: PipelineStatus; count: number }[]
   followUps: { id: number; name: string; phone?: string; city?: string; nextFollowUp: string; pipelineStatus: PipelineStatus }[]
   sites: number; liveSites: number; viewedToday: { id: number; slug: string; businessId: number; businessName: string; lastViewedAt: string; views: number }[]
   callsThisWeek: number; recent: { id: number; type: ActivityType; text: string; createdAt: string; businessId: number; businessName: string }[]

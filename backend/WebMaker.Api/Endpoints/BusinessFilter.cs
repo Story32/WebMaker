@@ -24,6 +24,8 @@ public class BusinessFilter
     public bool? HasPhone { get; set; }
     public bool? ProspectsOnly { get; set; }
     public bool? FollowUpDue { get; set; }
+    /// <summary>Frasorterede (foreninger o.l.): "hide" (standard), "include" eller "only".</summary>
+    public string? Excluded { get; set; }
     public string? Sort { get; set; }
     // Nullable: med [AsParameters] bliver en ikke-nullable int en påkrævet parameter (400 uden ?page=), selv med en startværdi
     public int? Page { get; set; }
@@ -35,6 +37,13 @@ public class BusinessFilter
     /// <summary>Anvender alle filtre. <paramref name="skip"/> ("region", "city", "category") udelader én dimension – bruges til facet-tællinger.</summary>
     public IQueryable<Business> Apply(IQueryable<Business> query, string? skip = null)
     {
+        query = (Excluded ?? "hide").ToLowerInvariant() switch
+        {
+            "include" => query,
+            "only" => query.Where(b => b.ExcludedReason != null),
+            _ => query.Where(b => b.ExcludedReason == null),
+        };
+
         if (!string.IsNullOrWhiteSpace(Q))
         {
             var term = Q.Trim();
@@ -91,7 +100,7 @@ public class BusinessFilter
         if (HasPhone == true) query = query.Where(b => b.Phone != null && b.Phone != "");
         if (ProspectsOnly == true)
             query = query.Where(b => !b.AdProtected && b.IsActive
-                && (b.WebsiteStatus == Data.WebsiteStatus.None || b.WebsiteStatus == Data.WebsiteStatus.SocialOnly || b.WebsiteStatus == Data.WebsiteStatus.BrokenWebsite || b.WebsiteStatus == Data.WebsiteStatus.Unknown)
+                && (b.WebsiteStatus == Data.WebsiteStatus.NoWebsiteFound || b.WebsiteStatus == Data.WebsiteStatus.SocialOnly || b.WebsiteStatus == Data.WebsiteStatus.BrokenWebsite)
                 && b.PipelineStatus != PipelineStatus.DoNotContact && b.PipelineStatus != PipelineStatus.Won && b.PipelineStatus != PipelineStatus.Lost);
         if (FollowUpDue == true)
         {

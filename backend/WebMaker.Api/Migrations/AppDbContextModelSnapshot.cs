@@ -55,6 +55,35 @@ namespace WebMaker.Api.Migrations
                     b.ToTable("Activities");
                 });
 
+            modelBuilder.Entity("WebMaker.Api.Data.ApiUsage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Period")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Provider", "Period")
+                        .IsUnique();
+
+                    b.ToTable("ApiUsages");
+                });
+
             modelBuilder.Entity("WebMaker.Api.Data.Business", b =>
                 {
                     b.Property<int>("Id")
@@ -108,6 +137,10 @@ namespace WebMaker.Api.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("ExcludedReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("FacebookUrl")
                         .HasMaxLength(400)
                         .HasColumnType("nvarchar(400)");
@@ -155,6 +188,9 @@ namespace WebMaker.Api.Migrations
 
                     b.Property<double?>("Longitude")
                         .HasColumnType("float");
+
+                    b.Property<bool>("ManualInclude")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Municipality")
                         .HasMaxLength(100)
@@ -238,6 +274,9 @@ namespace WebMaker.Api.Migrations
 
                     b.Property<DateTime?>("WebsiteCheckedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<int?>("WebsiteMatchScore")
+                        .HasColumnType("int");
 
                     b.Property<string>("WebsiteStatus")
                         .IsRequired()
@@ -431,6 +470,9 @@ namespace WebMaker.Api.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
 
+                    b.Property<int>("Excluded")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("datetime2");
 
@@ -527,6 +569,56 @@ namespace WebMaker.Api.Migrations
                     b.ToTable("Sites");
                 });
 
+            modelBuilder.Entity("WebMaker.Api.Data.WebsiteCheckRun", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BusinessId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DurationMs")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("MatchScore")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Url")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<string>("WebSearch")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId", "CheckedAt");
+
+                    b.ToTable("WebsiteCheckRuns");
+                });
+
             modelBuilder.Entity("WebMaker.Api.Data.Activity", b =>
                 {
                     b.HasOne("WebMaker.Api.Data.Business", "Business")
@@ -575,6 +667,17 @@ namespace WebMaker.Api.Migrations
                 {
                     b.HasOne("WebMaker.Api.Data.Business", "Business")
                         .WithMany("Sites")
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Business");
+                });
+
+            modelBuilder.Entity("WebMaker.Api.Data.WebsiteCheckRun", b =>
+                {
+                    b.HasOne("WebMaker.Api.Data.Business", "Business")
+                        .WithMany()
                         .HasForeignKey("BusinessId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

@@ -13,6 +13,8 @@ public class AppDbContext : DbContext
     public DbSet<ContactSubmission> ContactSubmissions => Set<ContactSubmission>();
     public DbSet<Deal> Deals => Set<Deal>();
     public DbSet<ImportJob> ImportJobs => Set<ImportJob>();
+    public DbSet<WebsiteCheckRun> WebsiteCheckRuns => Set<WebsiteCheckRun>();
+    public DbSet<ApiUsage> ApiUsages => Set<ApiUsage>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -38,6 +40,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.InstagramUrl).HasMaxLength(400);
             e.Property(x => x.OpeningHours).HasMaxLength(500);
             e.Property(x => x.WebsiteCheckNote).HasMaxLength(500);
+            e.Property(x => x.ExcludedReason).HasMaxLength(200);
             e.Property(x => x.EmployeesInterval).HasMaxLength(30);
             e.Property(x => x.ContactPerson).HasMaxLength(200);
             e.Property(x => x.Source).HasMaxLength(30);
@@ -112,6 +115,23 @@ public class AppDbContext : DbContext
             e.Property(x => x.Query).HasMaxLength(1000);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.Error).HasMaxLength(2000);
+        });
+
+        b.Entity<WebsiteCheckRun>(e =>
+        {
+            e.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Url).HasMaxLength(400);
+            e.Property(x => x.Reason).HasMaxLength(1000);
+            e.Property(x => x.WebSearch).HasMaxLength(20);
+            e.HasIndex(x => new { x.BusinessId, x.CheckedAt });
+        });
+
+        b.Entity<ApiUsage>(e =>
+        {
+            e.Property(x => x.Provider).HasMaxLength(30);
+            e.Property(x => x.Period).HasMaxLength(10);
+            e.HasIndex(x => new { x.Provider, x.Period }).IsUnique();
         });
     }
 }

@@ -111,6 +111,9 @@ cd backend && dotnet test
 | **cvrapi.dk** | Intet (begrænset antal opslag/dag) | Enkeltopslag – bruges af "Berig fra CVR" og når kommandoen ikke finder virksomheden i databasen. |
 | **Regnskaber** | Intet (offentligt) | Bruttofortjeneste mv. for ApS/A/S. Enkeltmandsvirksomheder har ingen offentlige regnskaber. |
 | **CSV** | – | Egne lister, Excel eller Overture Maps. |
+| **Postnumre og byer** | Intet (indbygget) | By-filteret og regioner for alle 600+ danske postdistrikter. Data fra [GeoNames](https://www.geonames.org) (CC BY 4.0) i `Data/postnumre.json`. |
+
+**Søg på Find kunder:** Vælg region eller by (og gerne branche) og tryk **🔍 Søg**. Så vises dine egne virksomheder, og nye hentes fra OpenStreetMap (og CVR, hvis adgangen er sat op) for området. Samme søgning hentes højst én gang i døgnet. OpenStreetMaps gratis servere er ofte overbelastede, så appen prøver flere servere og forsøger igen, før den giver op.
 
 ### Overture Maps → CSV (valgfrit)
 Med [DuckDB](https://duckdb.org) kan du trække alle danske steder uden hjemmeside ud (find seneste release på docs.overturemaps.org):
@@ -126,6 +129,41 @@ COPY (
 ) TO 'overture_dk.csv' (HEADER, DELIMITER ';');
 ```
 Upload filen under **Hent data → CSV**. Overtures engelske kategorier (fx `hair_salon`) oversættes automatisk.
+
+## Hjemmesidetjek (verifikation af leads)
+
+Præcision før mængde: et lead markeres kun som **Ingen hjemmeside fundet**, når alle kilder er gennemgået. Hvert tjek gemmes med dokumentation, som du ser under fanen **🔎 Hjemmesidetjek** på virksomheden. Dokumentationen viser kilder, undersøgte domæner, søgninger, vurderede sider, matchscore og begrundelse.
+
+| Status | Betydning |
+|---|---|
+| Ikke tjekket (NOT_CHECKED) | Tjekket er ikke kørt endnu |
+| Har hjemmeside (WEBSITE_FOUND) | En hjemmeside er verificeret med mindst ét entydigt match: CVR, telefon, adresse med husnummer, e-mail eller placering inden for 150 m. Navnelighed alene er aldrig nok |
+| Ingen hjemmeside fundet (NO_WEBSITE_FOUND) | Kendt URL, e-mail-domæne, gættede domæner og websøgning er gennemgået uden fund |
+| Kun sociale medier/platforme (SOCIAL_ONLY) | Kun Facebook/Instagram eller booking-/portalprofiler |
+| Usikker (UNCERTAIN) | Muligt website uden entydigt match, eller websøgning er ikke udført |
+| Tjek fejlede (CHECK_FAILED) | Netværks-, DNS- eller søgefejl. Kør tjekket igen |
+| Hjemmeside virker ikke | Den kendte hjemmeside er parkeret, svarer ikke, eller domænet findes ikke |
+
+Tjekket kører i denne rækkefølge:
+1. **CVR-match.** Viser den faktiske branche og selskabsform via cvrapi.dk (højst 40 opslag pr. dag).
+2. **Frasortering.** Foreninger, myndigheder og lignende sorteres fra.
+3. **Kendt hjemmeside.**
+4. **E-mail-domæne.**
+5. **Gættede domæner.** DNS slås op via Cloudflare DNS-over-HTTPS, ikke via internetudbyderens DNS.
+6. **Websøgning med Brave Search API.**
+7. **Sammenligning med stamdata.** Adressen på en fundet side slås op og sammenlignes med virksomhedens placering.
+
+**Websøgning:** Opret en nøgle på [api-dashboard.search.brave.com](https://api-dashboard.search.brave.com) og sæt den som miljøvariabel eller user-secret:
+
+```powershell
+dotnet user-secrets set BRAVE_SEARCH_API_KEY "<din nøgle>" --project backend/WebMaker.Api
+```
+
+Uden nøglen kører systemet stadig, men leads bliver **Usikker** i stedet for **Ingen hjemmeside fundet**. Det kan slås fra med `WebMaker:Verification:RequireWebSearchForNoWebsite = false`.
+
+Søgeresultater caches kun kortvarigt i hukommelsen, fordi Braves vilkår ikke tillader lagring. Databasen gemmer kun forespørgsler, URL'er og egne vurderinger. Forbruget tælles pr. måned (`Brave:MonthlyBudget`, standard 1000).
+
+**Frasortering:** Andelsboligforeninger (A/B), ejerforeninger (E/F), grundejer- og haveforeninger, boligselskaber og offentlige myndigheder skjules som standard i lister og på kortet. Reglerne kan erstattes i `appsettings.json` under `WebMaker:Verification:Exclusion` med `NameRules`, `IndustryCodes`, `IndustryTexts` og `CompanyForms`. De nye regler anvendes på alle virksomheder ved næste opstart. En enkelt virksomhed kan medtages med **Medtag alligevel**.
 
 ## Arbejdsgangen
 

@@ -43,15 +43,29 @@ builder.Services.AddHttpClient<OverpassClient>();
 builder.Services.AddHttpClient<FinancialsClient>();
 builder.Services.AddHttpClient<AiCopywriter>();
 builder.Services.AddHttpClient<Geocoder>();
-builder.Services.AddHttpClient<WebsiteChecker>()
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+
+// Hjemmesidetjek / kvalificering af leads
+builder.Services.AddHttpClient(DohResolver.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(6));
+builder.Services.AddSingleton<IDnsResolver, DohResolver>();
+builder.Services.AddHttpClient<IPageFetcher, PageFetcher>()
+    .ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
     {
-        AllowAutoRedirect = true,
-        MaxAutomaticRedirections = 5,
-        ConnectTimeout = TimeSpan.FromSeconds(5),
-        // Tjek af små virksomheders sider: accepter udløbne/forkerte certifikater (vi læser kun forsiden)
+        // Viderestillinger følges manuelt, så kæden kan dokumenteres
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(6),
+        AutomaticDecompression = System.Net.DecompressionMethods.All,
+        // Navneopslag via DNS-over-HTTPS i stedet for internetudbyderens DNS
+        ConnectCallback = PageFetcher.ConnectViaDoh(sp.GetRequiredService<IDnsResolver>()),
+        // Små virksomheders sider: accepter udløbne/forkerte certifikater (vi læser kun indholdet)
         SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true }
     });
+builder.Services.AddSingleton<IUsageBudget, DbUsageBudget>();
+builder.Services.AddHttpClient<IWebSearchClient, BraveSearchClient>();
+builder.Services.AddTransient<IGeoLocator, GeocoderLocator>();
+builder.Services.AddTransient<ICvrLookup, CvrApiLookup>();
+builder.Services.AddTransient<CvrMatcher>();
+builder.Services.AddSingleton<LeadExclusion>();
+builder.Services.AddTransient<WebsiteChecker>();
 
 builder.Services.AddSingleton(sp => new PriceEstimator(sp.GetRequiredService<IOptions<WebMakerOptions>>()));
 builder.Services.AddScoped<BusinessService>();
@@ -59,6 +73,7 @@ builder.Services.AddScoped<SiteBuilder>();
 builder.Services.AddScoped<SiteService>();
 builder.Services.AddScoped<CommandService>();
 builder.Services.AddSingleton<ImportQueue>();
+builder.Services.AddSingleton<ImportProgress>();
 builder.Services.AddHostedService<ImportWorker>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -85,9 +100,26 @@ using (var scope = app.Services.CreateScope())
     var missing = db.Businesses.Where(b => b.Region == null && (b.PostalCode != null || b.Municipality != null)).Take(50_000).ToList();
     foreach (var b in missing) b.Region = WebMaker.Api.Services.Regions.RegionCatalog.Resolve(b.Municipality, b.PostalCode);
     if (missing.Count > 0) db.SaveChanges();
+
+    // Frasorteringsreglerne er konfigurerbare: anvend de aktuelle regler på alle virksomheder ved opstart
+    var exclusion = scope.ServiceProvider.GetRequiredService<LeadExclusion>();
+    var svc = scope.ServiceProvider.GetRequiredService<BusinessService>();
+    var candidates = db.Businesses.Select(b => new { b.Id, b.Name, b.IndustryCode, b.IndustryText, b.CompanyForm, b.ManualInclude, b.ExcludedReason }).ToList();
+    var changedIds = candidates
+        .Where(c => (c.ManualInclude ? null : exclusion.Evaluate(c.Name, c.IndustryCode, c.IndustryText, c.CompanyForm)) != c.ExcludedReason)
+        .Select(c => c.Id).ToList();
+    foreach (var chunk in changedIds.Chunk(500))
+    {
+        foreach (var b in db.Businesses.Where(b => chunk.Contains(b.Id)).ToList()) svc.Recompute(b);
+        db.SaveChanges();
+    }
+    if (changedIds.Count > 0) app.Logger.LogInformation("Frasorteringsregler opdateret for {Count} virksomheder", changedIds.Count);
 }
 
 var opts = app.Services.GetRequiredService<IOptions<WebMakerOptions>>().Value;
+UrlClassifier.Configure(opts.Verification.ExtraDirectoryHosts);
+if (string.IsNullOrWhiteSpace(config[BraveSearchClient.ApiKeyVariable]))
+    app.Logger.LogWarning("{Var} er ikke sat – hjemmesidetjekket kører uden websøgning, og leads markeres som 'Usikker' i stedet for 'Ingen hjemmeside fundet'.",BraveSearchClient.ApiKeyVariable);
 if (string.IsNullOrWhiteSpace(opts.AdminPassword))
 {
     if (app.Environment.IsProduction())

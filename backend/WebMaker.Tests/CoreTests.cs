@@ -84,7 +84,7 @@ public class PricingTests
     [Fact]
     public void SmallHairdresserAroundDefault()
     {
-        var e = _est.Estimate(new Business { Name = "Frisør Carl", Category = "frisor", Phone = "12345678", Street = "Vej 1", Employees = 3, WebsiteStatus = WebsiteStatus.None, GrossProfit = 900_000, FinancialYear = 2025 });
+        var e = _est.Estimate(new Business { Name = "Frisør Carl", Category = "frisor", Phone = "12345678", Street = "Vej 1", Employees = 3, WebsiteStatus = WebsiteStatus.NoWebsiteFound, GrossProfit = 900_000, FinancialYear = 2025 });
         Assert.InRange(e.SetupRecommended, 4000, 6000);
         Assert.Equal(500m, e.Monthly);
         Assert.True(e.LeadScore >= 80);
@@ -96,7 +96,7 @@ public class PricingTests
 
     [Fact]
     public void AdProtectedScoresZero()
-        => Assert.Equal(0, _est.Estimate(new Business { Name = "X", AdProtected = true, WebsiteStatus = WebsiteStatus.None }).LeadScore);
+        => Assert.Equal(0, _est.Estimate(new Business { Name = "X", AdProtected = true, WebsiteStatus = WebsiteStatus.NoWebsiteFound }).LeadScore);
 }
 
 public class ParserTests
