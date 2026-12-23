@@ -31,6 +31,12 @@ public class BusinessFilter
     public int? Page { get; set; }
     public int? PageSize { get; set; }
 
+    /// <summary>
+    /// De eneste virksomheder, der vises: bekræftet uden hjemmeside (ingen fundet, eller kun sociale medier).
+    /// Dem med hjemmeside, usikre og ikke tjekkede vises aldrig.
+    /// </summary>
+    public static readonly Data.WebsiteStatus[] Confirmed = { Data.WebsiteStatus.NoWebsiteFound, Data.WebsiteStatus.SocialOnly };
+
     public static List<string> Split(string? s)
         => string.IsNullOrWhiteSpace(s) ? new() : s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToList();
 
@@ -80,11 +86,11 @@ public class BusinessFilter
             if (!string.IsNullOrWhiteSpace(City)) { var c = City.Trim(); query = query.Where(b => b.City != null && b.City.Contains(c)); }
         }
 
-        if (!string.IsNullOrWhiteSpace(WebsiteStatus))
-        {
-            var statuses = Split(WebsiteStatus).Select(s => Enum.TryParse<Data.WebsiteStatus>(s, true, out var v) ? v : (Data.WebsiteStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
-            if (statuses.Count > 0) query = query.Where(b => statuses.Contains(b.WebsiteStatus));
-        }
+        var websiteStatuses = Split(WebsiteStatus).Select(s => Enum.TryParse<Data.WebsiteStatus>(s, true, out var v) ? v : (Data.WebsiteStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        // Kun virksomheder uden hjemmeside – altid. websiteStatus kan kun indsnævre inden for dem.
+        var narrowed = websiteStatuses.Where(Confirmed.Contains).ToList();
+        var allowed = narrowed.Count > 0 ? narrowed : Confirmed.ToList();
+        query = query.Where(b => allowed.Contains(b.WebsiteStatus));
         if (!string.IsNullOrWhiteSpace(Pipeline))
         {
             var statuses = Split(Pipeline).Select(s => Enum.TryParse<PipelineStatus>(s, true, out var v) ? v : (PipelineStatus?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();

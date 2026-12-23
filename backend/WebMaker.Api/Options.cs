@@ -26,6 +26,14 @@ public class VerificationOptions
     public int UncertainScore { get; set; } = 30;
     /// <summary>"Ingen hjemmeside fundet" kræver at websøgning er udført. Uden websøgning bliver resultatet "Usikker".</summary>
     public bool RequireWebSearchForNoWebsite { get; set; } = true;
+    /// <summary>
+    /// "Ingen hjemmeside fundet" gives kun med fuld sikkerhed: alle websøgninger gennemført, mindst
+    /// <see cref="MinSearchesForNoWebsite"/> uafhængige søgninger, ingen fejlede DNS-opslag og (valgfrit) virksomheden fundet i CVR.
+    /// Ellers bliver resultatet "Usikker", som ikke vises på Find kunder.
+    /// </summary>
+    public bool StrictNoWebsite { get; set; } = true;
+    public int MinSearchesForNoWebsite { get; set; } = 2;
+    public bool RequireCvrForNoWebsite { get; set; } = true;
     /// <summary>Slå virksomheden op i CVR (cvrapi.dk) for at kende den faktiske branche og selskabsform.</summary>
     public bool CvrMatch { get; set; } = true;
     /// <summary>cvrapi.dk er gratis, men har et lille dagligt loft.</summary>

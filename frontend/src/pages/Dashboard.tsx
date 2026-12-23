@@ -90,7 +90,9 @@ export default function Dashboard() {
             <h2>Database ({num(data.total)} virksomheder)</h2>
             {websiteOrder.map(s => (
               <div key={s} className="row between" style={{ padding: '5px 0' }} title={websiteHelp[s]}>
-                <Link to={`/businesses?websiteStatus=${s}`}>{websiteLabels[s]}</Link>
+                {s === 'NoWebsiteFound' || s === 'SocialOnly'
+                  ? <Link to="/businesses">{websiteLabels[s]}</Link>
+                  : <span className="muted">{websiteLabels[s]} <small>(vises ikke på Find kunder)</small></span>}
                 <strong>{num(web[s] ?? 0)}</strong>
               </div>
             ))}

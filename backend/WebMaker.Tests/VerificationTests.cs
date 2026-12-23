@@ -417,7 +417,7 @@ public class WebsiteCheckerTests
     public async Task ParkedGuessedDomainIsNotAWebsite()
     {
         var web = new FakeWeb().Site("frisorcarl.dk", "<html><body><p>This domain is for sale</p></body></html>");
-        var r = await Checker(web, FakeSearch.Empty).CheckAsync(new Business { Name = "Frisør Carl", PostalCode = "5000", City = "Odense C" });
+        var r = await Checker(web, FakeSearch.Empty).CheckAsync(new Business { Name = "Frisør Carl", Cvr = "12345678", Phone = "66 12 34 56", PostalCode = "5000", City = "Odense C" });
         Assert.Equal(WebsiteStatus.NoWebsiteFound, r.Status);
         Assert.Contains(r.Evidence.Candidates, c => c.Parked != null);
     }
@@ -444,7 +444,7 @@ public class WebsiteCheckerTests
     public async Task SameNameInAnotherCityIsNotTheirWebsite()
     {
         var web = new FakeWeb().Site("frisorcarl.dk", "<title>Frisør Carl</title><p>Frisør Carl, Boulevarden 5, 9000 Aalborg. Tlf. 98 76 54 32</p>");
-        var b = new Business { Name = "Frisør Carl", Phone = "66 12 34 56", Street = "Vestergade 10", PostalCode = "5000", City = "Odense C", Latitude = 55.3959, Longitude = 10.3833 };
+        var b = new Business { Name = "Frisør Carl", Cvr = "12345678", Phone = "66 12 34 56", Street = "Vestergade 10", PostalCode = "5000", City = "Odense C", Latitude = 55.3959, Longitude = 10.3833 };
         var r = await Checker(web, FakeSearch.Empty, new FakeGeo((57.048, 9.919))).CheckAsync(b);
         Assert.Equal(WebsiteStatus.NoWebsiteFound, r.Status);
         Assert.Contains(r.Evidence.Candidates, c => c.Verdict.Contains("anden virksomhed"));
@@ -462,7 +462,7 @@ public class WebsiteCheckerTests
     [Fact]
     public async Task MissingApiKeyCanBeAllowedByConfig()
     {
-        var r = await Checker(new FakeWeb(), FakeSearch.None, configure: o => o.RequireWebSearchForNoWebsite = false)
+        var r = await Checker(new FakeWeb(), FakeSearch.None, configure: o => { o.RequireWebSearchForNoWebsite = false; o.StrictNoWebsite = false; })
             .CheckAsync(new Business { Name = "Tømrer Hansen", City = "Svendborg" });
         Assert.Equal(WebsiteStatus.NoWebsiteFound, r.Status);
     }
@@ -498,7 +498,7 @@ public class WebsiteCheckerTests
     public async Task SocialProfileOnlyIsSocialOnly()
     {
         var search = new FakeSearch(_ => new[] { new SearchHit("https://www.facebook.com/tomrerhansen", "Tømrer Hansen | Facebook", "Tømrer i Svendborg") });
-        var r = await Checker(new FakeWeb(), search).CheckAsync(new Business { Name = "Tømrer Hansen", City = "Svendborg" });
+        var r = await Checker(new FakeWeb(), search).CheckAsync(new Business { Name = "Tømrer Hansen", Cvr = "12345678", Phone = "62 21 11 11", City = "Svendborg" });
         Assert.Equal(WebsiteStatus.SocialOnly, r.Status);
         Assert.Contains(r.Evidence.SocialProfiles, p => p.Contains("facebook.com"));
     }
@@ -508,7 +508,7 @@ public class WebsiteCheckerTests
     {
         var web = new FakeWeb().Site("krak.dk", "<title>Tømrer Hansen – Krak</title><p>Tømrer Hansen, tlf 62 21 11 11</p>");
         var search = new FakeSearch(_ => new[] { new SearchHit("https://www.krak.dk/tomrer-hansen", "Tømrer Hansen", "") });
-        var r = await Checker(web, search).CheckAsync(new Business { Name = "Tømrer Hansen", Phone = "62 21 11 11" });
+        var r = await Checker(web, search).CheckAsync(new Business { Name = "Tømrer Hansen", Cvr = "12345678", Phone = "62 21 11 11", City = "Svendborg" });
         Assert.Equal(WebsiteStatus.NoWebsiteFound, r.Status);
         Assert.DoesNotContain(web.Requests, u => u.Contains("krak"));
     }
@@ -517,8 +517,56 @@ public class WebsiteCheckerTests
     public async Task KnownDomainForwardingToFacebookIsSocialOnly()
     {
         var web = new FakeWeb().Redirect("tomrerhansen.dk", "https://www.facebook.com/tomrerhansen").Site("facebook.com", "<title>Facebook</title>");
-        var r = await Checker(web, FakeSearch.Empty).CheckAsync(new Business { Name = "Tømrer Hansen", Website = "https://tomrerhansen.dk" });
+        var r = await Checker(web, FakeSearch.Empty).CheckAsync(new Business { Name = "Tømrer Hansen", Cvr = "12345678", Phone = "62 21 11 11", Website = "https://tomrerhansen.dk" });
         Assert.Equal(WebsiteStatus.SocialOnly, r.Status);
+    }
+
+    // --- "Ingen hjemmeside" kun med fuld sikkerhed ---
+    private static Business Sure => new() { Name = "Tømrer Hansen", Cvr = "12345678", Phone = "62 21 11 11", Street = "Toldbodvej 3", PostalCode = "5700", City = "Svendborg" };
+
+    [Fact]
+    public async Task FullyCheckedIsNoWebsite()
+    {
+        var search = FakeSearch.Empty;
+        var r = await Checker(new FakeWeb(), search).CheckAsync(Sure);
+        Assert.Equal(WebsiteStatus.NoWebsiteFound, r.Status);
+        Assert.True(search.Queries.Count >= 2);
+    }
+
+    [Fact]
+    public async Task NotFoundInCvrIsUncertain()
+    {
+        var b = Sure; b.Cvr = null;
+        var r = await Checker(new FakeWeb(), FakeSearch.Empty).CheckAsync(b);
+        Assert.Equal(WebsiteStatus.Uncertain, r.Status);
+        Assert.Contains("Ikke fundet i CVR", r.Note);
+    }
+
+    [Fact]
+    public async Task OnlyOneSearchPossibleIsUncertain()
+    {
+        // Intet telefonnummer og ingen adresse: kun én søgning (navn + by) – ikke nok til et sikkert svar
+        var r = await Checker(new FakeWeb(), FakeSearch.Empty).CheckAsync(new Business { Name = "Tømrer Hansen", Cvr = "12345678", City = "Svendborg" });
+        Assert.Equal(WebsiteStatus.Uncertain, r.Status);
+        Assert.Contains("Kun 1 websøgning mulig", r.Note);
+    }
+
+    [Fact]
+    public async Task OneFailedSearchIsUncertain()
+    {
+        var search = new FakeSearch(_ => Array.Empty<SearchHit>()) { FailWhen = q => q.StartsWith('"') }; // telefonsøgningen fejler
+        var r = await Checker(new FakeWeb(), search).CheckAsync(Sure);
+        Assert.Equal(WebsiteStatus.Uncertain, r.Status);
+        Assert.Contains("websøgninger blev gennemført", r.Note);
+    }
+
+    [Fact]
+    public async Task FailedDnsLookupIsUncertain()
+    {
+        var web = new FakeWeb { DnsAlways = DnsOutcome.Timeout };
+        var r = await Checker(web, FakeSearch.Empty).CheckAsync(Sure);
+        Assert.Equal(WebsiteStatus.Uncertain, r.Status);
+        Assert.Contains("DNS-opslag fejlede", r.Note);
     }
 
     [Fact]
@@ -578,6 +626,7 @@ public class WebsiteCheckerTests
         public static FakeSearch Empty => new(_ => Array.Empty<SearchHit>());
         public bool Configured { get; init; } = true;
         public SearchStatus Status { get; init; } = SearchStatus.Ok;
+        public Func<string, bool>? FailWhen { get; init; }
         public List<string> Queries { get; } = new();
         public bool IsConfigured => Configured;
 
@@ -586,6 +635,7 @@ public class WebsiteCheckerTests
             Queries.Add(query);
             if (!Configured) return Task.FromResult(SearchOutcome.NotConfigured);
             if (Status != SearchStatus.Ok) return Task.FromResult(new SearchOutcome(Status, Array.Empty<SearchHit>(), false, "testfejl"));
+            if (FailWhen?.Invoke(query) == true) return Task.FromResult(new SearchOutcome(SearchStatus.Failed, Array.Empty<SearchHit>(), false, "testfejl"));
             return Task.FromResult(new SearchOutcome(SearchStatus.Ok, results(query)));
         }
     }

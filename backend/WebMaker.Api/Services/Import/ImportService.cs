@@ -224,6 +224,8 @@ public class ImportWorker : BackgroundService
                         : new();
                     job.Found = touched.Count;
                     req.CheckWebsites = true;
+                    // Adressen først: den giver en ekstra websøgning og et adressematch – kræves for et sikkert svar
+                    await AddressesAsync(jobId, touched, db, svc, sp.GetRequiredService<Geocoder>(), ct);
                     break;
             }
 
@@ -260,9 +262,6 @@ public class ImportWorker : BackgroundService
                 foreach (var (b, r) in results) svc.ApplyWebsiteResult(b, r);
                 await db.SaveChangesAsync(ct);
             }
-
-            if (req.Source == "enrich")
-                await AddressesAsync(jobId, touched, db, svc, sp.GetRequiredService<Geocoder>(), ct);
 
             if (req.FetchFinancials)
             {

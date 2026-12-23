@@ -134,6 +134,14 @@ Upload filen under **Hent data → CSV**. Overtures engelske kategorier (fx `hai
 
 Præcision før mængde: et lead markeres kun som **Ingen hjemmeside fundet**, når alle kilder er gennemgået. Hvert tjek gemmes med dokumentation, som du ser under fanen **🔎 Hjemmesidetjek** på virksomheden. Dokumentationen viser kilder, undersøgte domæner, søgninger, vurderede sider, matchscore og begrundelse.
 
+**Find kunder og kortet viser kun bekræftede leads** (Ingen hjemmeside fundet / Kun sociale medier). Et svar er kun bekræftet, når:
+
+- virksomheden er fundet i CVR (`RequireCvrForNoWebsite`),
+- mindst 2 uafhængige websøgninger er gennemført: navn + by, telefonnummer eller navn + adresse (`MinSearchesForNoWebsite`),
+- ingen websøgning eller DNS-opslag fejlede, og intet muligt website blev fundet.
+
+Ellers bliver svaret **Usikker** og vises ikke. Reglerne kan slås fra med `WebMaker:Verification:StrictNoWebsite=false`.
+
 | Status | Betydning |
 |---|---|
 | Ikke tjekket (NOT_CHECKED) | Tjekket er ikke kørt endnu |

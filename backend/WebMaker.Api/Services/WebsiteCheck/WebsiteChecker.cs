@@ -124,7 +124,7 @@ public class WebsiteChecker
         public WebsiteEvidence Ev { get; } = new();
         public List<Candidate> Candidates { get; } = new();
         public HashSet<string> SeenHosts { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public int DnsOk, DnsFailed, GeoLookups, PagesEvaluated, SearchesDone, SearchesFailed;
+        public int DnsOk, DnsFailed, GeoLookups, PagesEvaluated, SearchesDone, SearchesFailed, SearchesPlanned, IndependentSearchesDone;
         public string? SearchError;
     }
 
@@ -255,6 +255,10 @@ public class WebsiteChecker
                 $"Websøgning ikke udført ({why}). {Summary(run)} – kan ikke udelukke en hjemmeside.{social}");
         }
 
+        // 6) Kun fuld sikkerhed giver "Ingen hjemmeside" – den mindste tvivl giver "Usikker"
+        if (_opt.StrictNoWebsite && StrictDoubt(run) is { } doubt)
+            return Final(WebsiteStatus.Uncertain, null, null, $"{doubt}. {Summary(run)} – ikke sikkert nok til at sige, at der ingen hjemmeside er.");
+
         if (run.Ev.SocialProfiles.Count > 0)
             return Final(WebsiteStatus.SocialOnly, null, null, $"Kun profiler på sociale medier/platforme ({string.Join(", ", run.Ev.SocialProfiles.Select(p => UrlClassifier.Host(p)).Distinct().Take(3))}). {Summary(run)}");
 
@@ -376,16 +380,34 @@ public class WebsiteChecker
         return c;
     }
 
-    private List<string> BuildQueries(Business b)
+    /// <summary>Hvorfor et "ingen hjemmeside"-svar ikke er helt sikkert. Null = sikkert.</summary>
+    private string? StrictDoubt(Run run)
+    {
+        if (run.SearchesFailed > 0 || run.SearchesDone < run.SearchesPlanned)
+            return $"Kun {run.SearchesDone} af {run.SearchesPlanned} websøgninger blev gennemført";
+        if (run.IndependentSearchesDone < _opt.MinSearchesForNoWebsite)
+            return $"Kun {run.IndependentSearchesDone} websøgning mulig – telefonnummer eller adresse mangler til en ekstra, uafhængig søgning";
+        if (run.DnsFailed > 0)
+            return $"{run.DnsFailed} DNS-opslag fejlede";
+        if (_opt.RequireCvrForNoWebsite && run.Subject.Cvr == null)
+            return "Ikke fundet i CVR – kan ikke bekræfte, at virksomheden findes og er aktiv";
+        return null;
+    }
+
+    /// <summary>
+    /// Søgninger: navn + by, telefonnummer og navn + adresse er uafhængige (finder siden ad hver sin vej).
+    /// Stavevarianter af navnet er ekstra, men tæller ikke som uafhængige.
+    /// </summary>
+    private List<(string Query, bool Independent)> BuildQueries(Business b)
     {
         var variants = NameNormalizer.SearchVariants(b.Name);
         var name = variants.FirstOrDefault() ?? b.Name;
         var place = b.City ?? b.Municipality ?? "";
-        var queries = new List<string> { $"{name} {place}".Trim() };
-        if (NameNormalizer.PhoneDigits(b.Phone) is { } p) queries.Add($"\"{p[..2]} {p[2..4]} {p[4..6]} {p[6..]}\"");
-        if (!string.IsNullOrWhiteSpace(b.Street)) queries.Add($"{name} {b.Street.Split(',')[0]} {b.PostalCode}".Trim());
-        foreach (var v in variants.Skip(1)) queries.Add($"{v} {place}".Trim());
-        return queries.Distinct(StringComparer.OrdinalIgnoreCase).Take(Math.Max(0, _opt.Brave.MaxQueriesPerCheck)).ToList();
+        var queries = new List<(string, bool)> { ($"{name} {place}".Trim(), true) };
+        if (NameNormalizer.PhoneDigits(b.Phone) is { } p) queries.Add(($"\"{p[..2]} {p[2..4]} {p[4..6]} {p[6..]}\"", true));
+        if (!string.IsNullOrWhiteSpace(b.Street)) queries.Add(($"{name} {b.Street.Split(',')[0]} {b.PostalCode}".Trim(), true));
+        foreach (var v in variants.Skip(1)) queries.Add(($"{v} {place}".Trim(), false));
+        return queries.DistinctBy(q => q.Item1, StringComparer.OrdinalIgnoreCase).Take(Math.Max(0, _opt.Brave.MaxQueriesPerCheck)).ToList();
     }
 
     private async Task SearchAsync(Business b, Run run, CancellationToken ct)
@@ -397,7 +419,9 @@ public class WebsiteChecker
             return;
         }
         run.Ev.Sources.Add("Websøgning (Brave Search API)");
-        foreach (var q in BuildQueries(b))
+        var queries = BuildQueries(b);
+        run.SearchesPlanned = queries.Count;
+        foreach (var (q, independent) in queries)
         {
             var outcome = await _search.SearchAsync(q, ct);
             if (outcome.Status == SearchStatus.NotConfigured) { run.Ev.WebSearch = "NotConfigured"; break; }
@@ -416,6 +440,7 @@ public class WebsiteChecker
             }
 
             run.SearchesDone++;
+            if (independent) run.IndependentSearchesDone++;
             var evaluated = 0;
             var ordered = outcome.Hits.Select((h, i) => (Hit: h, Index: i, Kind: UrlClassifier.Classify(h.Url)))
                 .OrderBy(x => UrlClassifier.Priority(x.Kind)).ThenBy(x => x.Index).ToList();

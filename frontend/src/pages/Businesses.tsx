@@ -3,9 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, qs, type BusinessListItem, type Category, type Facets, type ImportJob, type Paged } from '../api'
 import { FilterChips, MultiFilter } from '../components/MultiFilter'
 import { Badge, Empty, Spinner, useAction, useLoad } from '../components/ui'
-import { kr, mio, pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteFilterOptions, websiteHelp, websiteLabels, websiteTone } from '../format'
+import { kr, mio, pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteHelp, websiteLabels, websiteTone } from '../format'
 
-const websiteFilters = websiteFilterOptions
 
 export default function Businesses() {
   const [params, setParams] = useSearchParams()
@@ -15,7 +14,6 @@ export default function Businesses() {
 
   const f = {
     q: params.get('q') ?? '',
-    websiteStatus: params.get('websiteStatus') ?? '',
     pipeline: params.get('pipeline') ?? '',
     postal: params.get('postal') ?? '',
     minScore: params.get('minScore') ?? '',
@@ -134,11 +132,6 @@ export default function Businesses() {
           </label>
         </div>
         <div className="filters f3">
-          <label className="f"><span>Hjemmeside</span>
-            <select className="select" value={f.websiteStatus} onChange={e => set({ websiteStatus: e.target.value })}>
-              {websiteFilters.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
-            </select>
-          </label>
           <label className="f"><span>Foreninger o.l.</span>
             <select className="select" value={f.excluded} onChange={e => set({ excluded: e.target.value })} title="Andelsboligforeninger, ejerforeninger, myndigheder m.fl. frasorteres som standard">
               <option value="">Skjul frasorterede</option>
@@ -175,9 +168,10 @@ export default function Businesses() {
 
       {list.loading && !data ? <Spinner /> : !data || data.items.length === 0 ? (
         <div className="card"><Empty>{fetchRunning
-          ? 'Henter virksomheder … de dukker op her, så snart de er fundet.'
+          ? 'Henter virksomheder … de dukker op her, når det er bekræftet, at de ikke har en hjemmeside.'
           : hasArea
-            ? <>Ingen virksomheder matcher endnu. Tryk <strong>🔍 Søg</strong> for at hente nye fra det valgte område.</>
+            ? <>Ingen bekræftede virksomheder uden hjemmeside endnu. Tryk <strong>🔍 Søg</strong> for at hente nye fra det valgte område.
+                Virksomheder vises først, når hjemmesidetjekket er helt sikkert – se <a href="/">Forsiden</a>, hvis det ikke kan køre (fx manglende websøgning eller CVR-adgang).</>
             : <>Vælg en <strong>region</strong> eller <strong>by</strong> (og gerne en branche), og tryk <strong>🔍 Søg</strong>.</>}</Empty></div>
       ) : (
         <>
@@ -362,7 +356,7 @@ function FetchStatus({ fetching, running, catLabels, categories, onClose }: {
     <div className={`alert ${failed.length === jobs.length && jobs.length > 0 && !retrying ? 'red' : failed.length ? 'amber' : 'green'} fetch-status`} style={{ display: 'block' }}>
       <div className="row between">
         <span>
-          {failed.length < jobs.length && <>✓ Færdig på {clock(finishedIn)}: <strong>{created.toLocaleString('da-DK')}</strong> nye {what.toLowerCase()} i {where}. </>}
+          {failed.length < jobs.length && <>✓ Hentet på {clock(finishedIn)}: <strong>{created.toLocaleString('da-DK')}</strong> nye {what.toLowerCase()} i {where}. De vises her, når det er bekræftet, at de ikke har en hjemmeside. </>}
           {failed.map(j => <span key={j.id} className="fetch-error">{sourceLabels[j.source] ?? j.source}: {j.error ?? 'fejlede'}</span>)}
           {failed.length > 0 && !retrying && bgCreated === 0 && <> Tryk 🔍 Søg igen om lidt.</>}
           {bgCreated > 0 && <> ✓ Hentet i baggrunden: <strong>{bgCreated.toLocaleString('da-DK')}</strong> nye.</>}

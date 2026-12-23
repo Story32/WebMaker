@@ -26,11 +26,7 @@ export const websiteHelp: Record<WebsiteStatus, string> = {
 export const websiteOrder: WebsiteStatus[] = ['NoWebsiteFound', 'SocialOnly', 'BrokenWebsite', 'Uncertain', 'CheckFailed', 'NotChecked', 'WebsiteFound']
 /** Verificerede leads: ingen brugbar hjemmeside. */
 export const LEAD_STATUSES = 'NoWebsiteFound,SocialOnly,BrokenWebsite'
-export const websiteFilterOptions: { value: string; label: string }[] = [
-  { value: '', label: 'Alle' },
-  { value: LEAD_STATUSES, label: 'Uden brugbar hjemmeside (verificeret)' },
-  ...websiteOrder.map(s => ({ value: s, label: websiteLabels[s] })),
-]
+
 export const webSearchLabels: Record<string, string> = {
   Done: 'Udført', NotConfigured: 'Ikke udført – BRAVE_SEARCH_API_KEY mangler', BudgetExhausted: 'Ikke udført – søgebudget brugt',
   Failed: 'Fejlede', NotNeeded: 'Ikke nødvendig (fundet uden søgning)',

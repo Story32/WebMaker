@@ -6,20 +6,16 @@ import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
 import { api, qs, type Category, type ImportJob, type MapPoint, type MapResult } from '../api'
 import { Badge, Spinner, useAction, useLoad } from '../components/ui'
-import { pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteFilterOptions, websiteLabels, websiteTone } from '../format'
+import { pipelineLabels, pipelineOrder, pipelineTone, scoreTone, telHref, websiteLabels, websiteTone } from '../format'
 
 const DENMARK: L.LatLngTuple = [56.1, 10.9]
 /** Fra dette zoomniveau står navnene ved siden af prikkerne. */
 const LABEL_ZOOM = 13
 
-const websiteFilters = websiteFilterOptions
 
 type Tone = 'lead' | 'unknown' | 'maybe' | 'has' | 'won' | 'muted'
 const legend: { tone: Tone; label: string }[] = [
-  { tone: 'lead', label: 'Ingen brugbar hjemmeside' },
-  { tone: 'unknown', label: 'Ikke tjekket endnu' },
-  { tone: 'maybe', label: 'Usikker / tjek fejlede' },
-  { tone: 'has', label: 'Har hjemmeside' },
+  { tone: 'lead', label: 'Ingen hjemmeside' },
   { tone: 'won', label: 'Din kunde' },
   { tone: 'muted', label: 'Ring ikke / nej tak' },
 ]
@@ -58,7 +54,6 @@ export default function MapPage() {
   const f = {
     q: params.get('q') ?? '',
     category: params.get('category') ?? '',
-    websiteStatus: params.get('websiteStatus') ?? '',
     pipeline: params.get('pipeline') ?? '',
     postal: params.get('postal') ?? '',
     hasPhone: params.get('hasPhone') === 'true',
@@ -184,11 +179,6 @@ export default function MapPage() {
             <select className="select" value={f.category} onChange={e => set({ category: e.target.value })}>
               <option value="">Alle</option>
               {cats.data?.map(c => <option key={c.key} value={c.key}>{c.icon} {c.label}</option>)}
-            </select>
-          </label>
-          <label className="f"><span>Hjemmeside</span>
-            <select className="select" value={f.websiteStatus} onChange={e => set({ websiteStatus: e.target.value })}>
-              {websiteFilters.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
             </select>
           </label>
           <label className="f"><span>Status</span>
